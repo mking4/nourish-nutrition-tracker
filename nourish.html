@@ -1,0 +1,2200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nourish — Personal Nutrition Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            sage: {
+              50: '#f4f7f5',
+              100: '#e6ede8',
+              200: '#cedbd2',
+              300: '#abc1b2',
+              400: '#7f9e89',
+              500: '#5d8069',
+              600: '#496653',
+              700: '#3c5344',
+              800: '#324338',
+              900: '#2a372f',
+            },
+            warm: {
+              50: '#fafaf9',
+              100: '#f5f4f1',
+              200: '#e9e7e2',
+              300: '#d7d3cb',
+              400: '#a9a399',
+              500: '#7d776e',
+              600: '#605b53',
+              700: '#4a4640',
+              800: '#373430',
+              900: '#252320',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      background-color: #f5f4f1;
+      color: #252320;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .safe-pb {
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Toast / Status Banner -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-full bg-warm-900 text-warm-50 text-sm font-medium shadow-lg transition-all"></div>
+
+  <!-- Desktop Top Nav -->
+  <header class="hidden md:block sticky top-0 z-30 bg-warm-50/90 backdrop-blur border-b border-warm-200">
+    <div class="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-sage-600 flex items-center justify-center text-white font-semibold text-sm shadow-sm">N</div>
+        <div>
+          <span class="font-semibold text-warm-900 tracking-tight">Nourish</span>
+          <span class="text-xs text-warm-500 ml-2">Local · Private</span>
+        </div>
+      </div>
+      <nav class="flex items-center gap-1" id="desktop-nav"></nav>
+    </div>
+  </header>
+
+  <!-- Mobile Top Header -->
+  <header class="md:hidden sticky top-0 z-30 bg-warm-50/90 backdrop-blur border-b border-warm-200 px-4 h-14 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <div class="w-7 h-7 rounded-lg bg-sage-600 flex items-center justify-center text-white font-semibold text-xs">N</div>
+      <span class="font-semibold text-warm-900 tracking-tight">Nourish</span>
+    </div>
+    <span id="mobile-date-label" class="text-xs font-medium text-warm-500"></span>
+  </header>
+
+  <!-- Main Content -->
+  <main id="app" class="flex-1 w-full max-w-4xl mx-auto px-4 md:px-6 pt-5 pb-28 md:pb-12"></main>
+
+  <!-- Mobile Bottom Tab Bar -->
+  <nav id="mobile-nav" class="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-warm-200 safe-pb">
+    <div class="grid grid-cols-4 gap-1 px-2 pt-2"></div>
+  </nav>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="hidden fixed inset-0 z-50 bg-warm-900/40 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4">
+    <div id="modal-content" class="bg-white w-full md:max-w-lg rounded-t-3xl md:rounded-2xl max-h-[90vh] overflow-y-auto shadow-2xl border border-warm-200"></div>
+  </div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+  import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+  import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+  const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+  let db = null;
+  let auth = null;
+  let cloudUser = null;
+  let cloudReady = false;
+  let syncTimer = null;
+
+  async function initCloudStorage() {
+    try {
+      if (typeof __firebase_config === 'undefined' || !__firebase_config) return;
+      const firebaseConfig = JSON.parse(__firebase_config);
+      const fbApp = initializeApp(firebaseConfig);
+      db = getFirestore(fbApp);
+      auth = getAuth(fbApp);
+
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        const cred = await signInWithCustomToken(auth, __initial_auth_token);
+        cloudUser = cred.user;
+      } else {
+        const cred = await signInAnonymously(auth);
+        cloudUser = cred.user;
+      }
+      cloudReady = true;
+      if (window.__onCloudReady) window.__onCloudReady();
+    } catch (err) {
+      console.warn('Cloud storage unavailable, using local fallback:', err);
+    }
+  }
+
+  window.__cloudLoad = async function () {
+    if (!cloudReady || !cloudUser || !db) return null;
+    try {
+      const ref = doc(db, 'artifacts', appId, 'users', cloudUser.uid, 'nourish_data', 'state_v1');
+      const snap = await getDoc(ref);
+      return snap.exists() ? snap.data() : null;
+    } catch (err) {
+      console.warn('Cloud load failed:', err);
+      return null;
+    }
+  };
+
+  window.__cloudSave = function (payload) {
+    if (!cloudReady || !cloudUser || !db) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(async () => {
+      try {
+        const ref = doc(db, 'artifacts', appId, 'users', cloudUser.uid, 'nourish_data', 'state_v1');
+        await setDoc(ref, {
+          profile: payload.profile,
+          entriesJson: JSON.stringify(payload.entries || []),
+          savedMealsJson: JSON.stringify(payload.savedMeals || []),
+          dayMetaJson: JSON.stringify(payload.dayMeta || {}),
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        console.warn('Cloud save failed:', err);
+      }
+    }, 300);
+  };
+
+  window.__isCloudConnected = () => !!(cloudReady && cloudUser);
+  initCloudStorage();
+</script>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. CONSTANTS & STORAGE KEYS
+  // =========================================================================
+  const STORAGE_KEYS = {
+    PROFILE: 'nourish_profile_v1',
+    ENTRIES: 'nourish_entries_v1',
+    SAVED_MEALS: 'nourish_saved_meals_v1',
+    DAY_META: 'nourish_day_meta_v1',
+    SEEDED: 'nourish_seeded_v1',
+  };
+
+  const MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
+  const MEAL_LABELS = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
+
+  const ACTIVITY_OPTIONS = [
+    { value: 'sedentary', label: 'Sedentary (1.2)', factor: 1.2 },
+    { value: 'light', label: 'Light (1.375)', factor: 1.375 },
+    { value: 'moderate', label: 'Moderate (1.55)', factor: 1.55 },
+    { value: 'active', label: 'Active (1.725)', factor: 1.725 },
+    { value: 'very_active', label: 'Very Active (1.9)', factor: 1.9 },
+  ];
+
+  const MICRONUTRIENT_META = [
+    { key: 'iron_mg', label: 'Iron', unit: 'mg', dri: 18, type: 'target' },
+    { key: 'calcium_mg', label: 'Calcium', unit: 'mg', dri: 1000, type: 'target' },
+    { key: 'potassium_mg', label: 'Potassium', unit: 'mg', dri: 2600, type: 'target' },
+    { key: 'vitamin_c_mg', label: 'Vitamin C', unit: 'mg', dri: 75, type: 'target' },
+    { key: 'vitamin_d_mcg', label: 'Vitamin D', unit: 'mcg', dri: 15, type: 'target' },
+    { key: 'magnesium_mg', label: 'Magnesium', unit: 'mg', dri: 310, type: 'target' },
+    { key: 'sodium_mg', label: 'Sodium', unit: 'mg', dri: 2300, type: 'upper' },
+  ];
+
+  const DEFAULT_PROFILE = {
+    age: 28,
+    sex: 'F',
+    heightCm: 175.26, // 5'9"
+    weightKg: 86.18,  // 190 lbs
+    activityLevel: 'light',
+    activityFactor: 1.375,
+    timezone: 'America/Los_Angeles',
+    usdaApiKey: '',
+    geminiApiKey: '',
+    proteinOverrideG: null,
+    fiberOverrideG: null,
+    calLowOverride: null,
+    calHighOverride: null,
+  };
+
+  // =========================================================================
+  // 2. HELPERS (Math, Dates, Escaping, Toast)
+  // =========================================================================
+  function round(val, decimals = 0) {
+    const f = Math.pow(10, decimals);
+    return Math.round((Number(val) || 0) * f) / f;
+  }
+
+  function uid() {
+    return (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : 'id_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+  }
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+  }
+
+  function getTodayStr() {
+    try {
+      const tz = (state && state.profile && state.profile.timezone) || 'America/Los_Angeles';
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  function shiftDate(dateStr, deltaDays) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function formatDatePretty(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.toLocaleDateString('en-US', {
+      timeZone: 'UTC',
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+    });
+  }
+
+  // =========================================================================
+  // 3. STATE & LOCALSTORAGE PERSISTENCE
+  // =========================================================================
+  function readWindowNameStore() {
+    try {
+      if (window.name && window.name.startsWith('NOURISH_STATE:')) {
+        return JSON.parse(window.name.slice('NOURISH_STATE:'.length));
+      }
+    } catch {}
+    return null;
+  }
+
+  function writeWindowNameStore(snapshot) {
+    try {
+      window.name = 'NOURISH_STATE:' + JSON.stringify(snapshot);
+    } catch {}
+  }
+
+  function safeReadJSON(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    const wn = readWindowNameStore();
+    if (wn && wn[key] !== undefined) return wn[key];
+    return fallback;
+  }
+
+  const state = {
+    route: 'today',
+    profile: { ...DEFAULT_PROFILE, ...safeReadJSON(STORAGE_KEYS.PROFILE, {}) },
+    entries: safeReadJSON(STORAGE_KEYS.ENTRIES, []),
+    savedMeals: safeReadJSON(STORAGE_KEYS.SAVED_MEALS, []),
+    dayMeta: safeReadJSON(STORAGE_KEYS.DAY_META, {}),
+    collapsedMicros: true,
+    logInput: '',
+    pendingReview: null,
+    historyMonth: null,
+    selectedHistoryDate: null,
+    historySearch: '',
+    trendDays: 7,
+  };
+
+  function saveState() {
+    const snapshot = {
+      [STORAGE_KEYS.PROFILE]: state.profile,
+      [STORAGE_KEYS.ENTRIES]: state.entries,
+      [STORAGE_KEYS.SAVED_MEALS]: state.savedMeals,
+      [STORAGE_KEYS.DAY_META]: state.dayMeta,
+    };
+    writeWindowNameStore(snapshot);
+    try {
+      localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(state.profile));
+      localStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(state.entries));
+      localStorage.setItem(STORAGE_KEYS.SAVED_MEALS, JSON.stringify(state.savedMeals));
+      localStorage.setItem(STORAGE_KEYS.DAY_META, JSON.stringify(state.dayMeta));
+    } catch (err) {
+      console.warn('localStorage write failed, using window.name fallback:', err);
+    }
+    if (window.__cloudSave) {
+      window.__cloudSave({
+        profile: state.profile,
+        entries: state.entries,
+        savedMeals: state.savedMeals,
+        dayMeta: state.dayMeta,
+      });
+    }
+  }
+
+  // =========================================================================
+  // 4. LOCAL FALLBACK FOOD DATABASE & NUTRITION MATH
+  // =========================================================================
+  function emptyMicros() {
+    return MICRONUTRIENT_META.reduce((acc, m) => ({ ...acc, [m.key]: null }), {});
+  }
+
+  const FOOD_DB = [
+    { id: 'oatmeal_packet', name: 'Oatmeal, plain instant packet', dataType: 'SR Legacy', defaultUnit: 'packet', units: { packet: 28, cup: 40, g: 1 }, per100: { calories: 379, protein: 13.1, fiber: 9.8, carbs: 67.7, fat: 6.5, micros: { ...emptyMicros(), iron_mg: 4.5, calcium_mg: 52, potassium_mg: 362, magnesium_mg: 138 } } },
+    { id: 'orange', name: 'Orange, raw navel', dataType: 'Foundation', defaultUnit: 'medium', units: { small: 96, medium: 131, large: 184, g: 1 }, per100: { calories: 47, protein: 0.9, fiber: 2.4, carbs: 11.8, fat: 0.1, micros: { ...emptyMicros(), vitamin_c_mg: 53.2, potassium_mg: 181, calcium_mg: 40 } } },
+    { id: 'egg', name: 'Egg, whole cooked', dataType: 'SR Legacy', defaultUnit: 'large', units: { small: 38, medium: 44, large: 50, g: 1 }, per100: { calories: 155, protein: 12.6, fiber: 0, carbs: 1.1, fat: 10.6, micros: { ...emptyMicros(), iron_mg: 1.2, calcium_mg: 50, vitamin_d_mcg: 2.2, sodium_mg: 124 } } },
+    { id: 'greek_yogurt', name: 'Greek yogurt, plain nonfat', dataType: 'Foundation', defaultUnit: 'cup', units: { cup: 245, serving: 170, oz: 28.35, g: 1 }, per100: { calories: 59, protein: 10.2, fiber: 0, carbs: 3.6, fat: 0.4, micros: { ...emptyMicros(), calcium_mg: 110, potassium_mg: 141, sodium_mg: 36 } } },
+    { id: 'milk_2pct', name: 'Milk, 2% reduced fat', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 244, oz: 29.57, g: 1 }, per100: { calories: 50, protein: 3.3, fiber: 0, carbs: 4.8, fat: 2.0, micros: { ...emptyMicros(), calcium_mg: 120, vitamin_d_mcg: 1.2, potassium_mg: 140, sodium_mg: 47 } } },
+    { id: 'milk_1pct', name: 'Milk, 1% low fat', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 244, oz: 29.57, g: 1 }, per100: { calories: 42, protein: 3.4, fiber: 0, carbs: 5.0, fat: 1.0, micros: { ...emptyMicros(), calcium_mg: 125, vitamin_d_mcg: 1.2, potassium_mg: 150, sodium_mg: 44 } } },
+    { id: 'milk_skim', name: 'Milk, skim nonfat', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 245, oz: 29.57, g: 1 }, per100: { calories: 34, protein: 3.4, fiber: 0, carbs: 5.0, fat: 0.1, micros: { ...emptyMicros(), calcium_mg: 122, vitamin_d_mcg: 1.2, potassium_mg: 156, sodium_mg: 42 } } },
+    { id: 'milk_whole', name: 'Milk, whole', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 244, oz: 29.57, g: 1 }, per100: { calories: 61, protein: 3.2, fiber: 0, carbs: 4.8, fat: 3.3, micros: { ...emptyMicros(), calcium_mg: 113, vitamin_d_mcg: 1.3, potassium_mg: 132, sodium_mg: 43 } } },
+    { id: 'almond_milk', name: 'Almond milk, unsweetened', dataType: 'Branded', defaultUnit: 'cup', units: { cup: 240, oz: 29.57, g: 1 }, per100: { calories: 13, protein: 0.4, fiber: 0.4, carbs: 0.6, fat: 1.1, micros: { ...emptyMicros(), calcium_mg: 187, vitamin_d_mcg: 1.0, sodium_mg: 70 } } },
+    { id: 'oat_milk', name: 'Oat milk, unsweetened', dataType: 'Branded', defaultUnit: 'cup', units: { cup: 240, oz: 29.57, g: 1 }, per100: { calories: 45, protein: 1.0, fiber: 0.8, carbs: 7.0, fat: 1.5, micros: { ...emptyMicros(), calcium_mg: 145, vitamin_d_mcg: 1.1, sodium_mg: 40 } } },
+    { id: 'chicken_breast', name: 'Chicken breast, roasted skinless', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, serving: 113.4, cup: 140, g: 1 }, per100: { calories: 165, protein: 31.0, fiber: 0, carbs: 0, fat: 3.6, micros: { ...emptyMicros(), potassium_mg: 256, iron_mg: 1.0, magnesium_mg: 29, sodium_mg: 74 } } },
+    { id: 'turkey_breast', name: 'Turkey breast, roasted skinless', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, serving: 113.4, g: 1 }, per100: { calories: 135, protein: 30.1, fiber: 0, carbs: 0, fat: 0.7, micros: { ...emptyMicros(), potassium_mg: 249, iron_mg: 0.7, sodium_mg: 55 } } },
+    { id: 'salmon', name: 'Salmon, Atlantic cooked', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, fillet: 150, serving: 113.4, g: 1 }, per100: { calories: 206, protein: 22.1, fiber: 0, carbs: 0, fat: 12.4, micros: { ...emptyMicros(), vitamin_d_mcg: 13.1, potassium_mg: 384, magnesium_mg: 30, sodium_mg: 61 } } },
+    { id: 'tuna', name: 'Tuna, light canned in water', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, can: 142, g: 1 }, per100: { calories: 116, protein: 25.5, fiber: 0, carbs: 0, fat: 0.8, micros: { ...emptyMicros(), potassium_mg: 237, iron_mg: 1.5, sodium_mg: 247 } } },
+    { id: 'tofu', name: 'Tofu, firm raw', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, serving: 85, cup: 252, g: 1 }, per100: { calories: 144, protein: 17.3, fiber: 2.3, carbs: 2.8, fat: 8.7, micros: { ...emptyMicros(), calcium_mg: 683, iron_mg: 2.7, magnesium_mg: 58 } } },
+    { id: 'protein_powder', name: 'Whey protein powder', dataType: 'Branded', defaultUnit: 'scoop', units: { scoop: 30, g: 1 }, per100: { calories: 400, protein: 80.0, fiber: 0, carbs: 10.0, fat: 3.3, micros: { ...emptyMicros(), calcium_mg: 333, sodium_mg: 200 } } },
+    { id: 'cottage_cheese', name: 'Cottage cheese, 2% milkfat', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 226, oz: 28.35, g: 1 }, per100: { calories: 81, protein: 10.5, fiber: 0, carbs: 4.8, fat: 2.3, micros: { ...emptyMicros(), calcium_mg: 103, sodium_mg: 321, potassium_mg: 120 } } },
+    { id: 'cheddar', name: 'Cheese, cheddar', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, slice: 28, g: 1 }, per100: { calories: 403, protein: 22.9, fiber: 0, carbs: 3.1, fat: 33.3, micros: { ...emptyMicros(), calcium_mg: 710, sodium_mg: 653 } } },
+    { id: 'rice_brown', name: 'Brown rice, cooked', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 195, g: 1 }, per100: { calories: 123, protein: 2.7, fiber: 1.6, carbs: 25.6, fat: 1.0, micros: { ...emptyMicros(), magnesium_mg: 39, potassium_mg: 86, iron_mg: 0.6 } } },
+    { id: 'quinoa', name: 'Quinoa, cooked', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 185, g: 1 }, per100: { calories: 120, protein: 4.4, fiber: 2.8, carbs: 21.3, fat: 1.9, micros: { ...emptyMicros(), iron_mg: 1.5, magnesium_mg: 64, potassium_mg: 172 } } },
+    { id: 'sweet_potato', name: 'Sweet potato, baked', dataType: 'SR Legacy', defaultUnit: 'medium', units: { small: 60, medium: 114, large: 180, cup: 200, g: 1 }, per100: { calories: 90, protein: 2.0, fiber: 3.3, carbs: 20.7, fat: 0.2, micros: { ...emptyMicros(), potassium_mg: 475, vitamin_c_mg: 19.6, magnesium_mg: 27 } } },
+    { id: 'black_beans', name: 'Black beans, cooked', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 172, g: 1 }, per100: { calories: 132, protein: 8.9, fiber: 8.7, carbs: 23.7, fat: 0.5, micros: { ...emptyMicros(), iron_mg: 2.1, magnesium_mg: 70, potassium_mg: 355 } } },
+    { id: 'broccoli', name: 'Broccoli, cooked', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 156, g: 1 }, per100: { calories: 35, protein: 2.4, fiber: 3.3, carbs: 7.2, fat: 0.4, micros: { ...emptyMicros(), vitamin_c_mg: 64.9, potassium_mg: 293, calcium_mg: 40 } } },
+    { id: 'spinach', name: 'Spinach, raw', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 30, g: 1 }, per100: { calories: 23, protein: 2.9, fiber: 2.2, carbs: 3.6, fat: 0.4, micros: { ...emptyMicros(), iron_mg: 2.7, calcium_mg: 99, potassium_mg: 558, vitamin_c_mg: 28.1, magnesium_mg: 79 } } },
+    { id: 'banana', name: 'Banana, raw', dataType: 'Foundation', defaultUnit: 'medium', units: { small: 101, medium: 118, large: 136, g: 1 }, per100: { calories: 89, protein: 1.1, fiber: 2.6, carbs: 22.8, fat: 0.3, micros: { ...emptyMicros(), potassium_mg: 358, vitamin_c_mg: 8.7, magnesium_mg: 27 } } },
+    { id: 'apple', name: 'Apple, raw with skin', dataType: 'Foundation', defaultUnit: 'medium', units: { small: 149, medium: 182, large: 223, g: 1 }, per100: { calories: 52, protein: 0.3, fiber: 2.4, carbs: 13.8, fat: 0.2, micros: { ...emptyMicros(), potassium_mg: 107, vitamin_c_mg: 4.6 } } },
+    { id: 'blueberries', name: 'Blueberries, raw', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 148, g: 1 }, per100: { calories: 57, protein: 0.7, fiber: 2.4, carbs: 14.5, fat: 0.3, micros: { ...emptyMicros(), vitamin_c_mg: 9.7, potassium_mg: 77 } } },
+    { id: 'strawberries', name: 'Strawberries, raw', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 152, g: 1 }, per100: { calories: 32, protein: 0.7, fiber: 2.0, carbs: 7.7, fat: 0.3, micros: { ...emptyMicros(), vitamin_c_mg: 58.8, potassium_mg: 153 } } },
+    { id: 'raspberries', name: 'Raspberries, raw', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 123, g: 1 }, per100: { calories: 52, protein: 1.2, fiber: 6.5, carbs: 11.9, fat: 0.7, micros: { ...emptyMicros(), vitamin_c_mg: 26.2, potassium_mg: 151 } } },
+    { id: 'avocado', name: 'Avocado, raw', dataType: 'SR Legacy', defaultUnit: 'half', units: { half: 75, whole: 150, cup: 150, oz: 28.35, g: 1 }, per100: { calories: 160, protein: 2.0, fiber: 6.7, carbs: 8.5, fat: 14.7, micros: { ...emptyMicros(), potassium_mg: 485, magnesium_mg: 29, vitamin_c_mg: 10 } } },
+    { id: 'almonds', name: 'Almonds, raw', dataType: 'SR Legacy', defaultUnit: 'oz', units: { oz: 28.35, handful: 28.35, cup: 143, g: 1 }, per100: { calories: 579, protein: 21.2, fiber: 12.5, carbs: 21.6, fat: 49.9, micros: { ...emptyMicros(), calcium_mg: 269, iron_mg: 3.7, magnesium_mg: 270, potassium_mg: 733 } } },
+    { id: 'chia_seeds', name: 'Chia seeds, dried', dataType: 'SR Legacy', defaultUnit: 'tbsp', units: { tbsp: 12, tsp: 4, oz: 28.35, g: 1 }, per100: { calories: 486, protein: 16.5, fiber: 34.4, carbs: 42.1, fat: 30.7, micros: { ...emptyMicros(), calcium_mg: 631, iron_mg: 7.7, magnesium_mg: 335 } } },
+    { id: 'bread_ww', name: 'Bread, whole wheat', dataType: 'SR Legacy', defaultUnit: 'slice', units: { slice: 32, g: 1 }, per100: { calories: 247, protein: 13.0, fiber: 6.8, carbs: 41.3, fat: 3.4, micros: { ...emptyMicros(), iron_mg: 2.5, sodium_mg: 400, magnesium_mg: 75 } } },
+    { id: 'peanut_butter', name: 'Peanut butter, smooth', dataType: 'SR Legacy', defaultUnit: 'tbsp', units: { tbsp: 16, tsp: 5.3, g: 1 }, per100: { calories: 588, protein: 25.1, fiber: 6.0, carbs: 20.0, fat: 50.4, micros: { ...emptyMicros(), magnesium_mg: 168, potassium_mg: 558, iron_mg: 1.9 } } },
+    { id: 'olive_oil', name: 'Olive oil, extra virgin', dataType: 'SR Legacy', defaultUnit: 'tbsp', units: { tbsp: 13.5, tsp: 4.5, g: 1 }, per100: { calories: 884, protein: 0, fiber: 0, carbs: 0, fat: 100, micros: emptyMicros() } },
+    { id: 'coffee', name: 'Coffee, brewed black', dataType: 'SR Legacy', defaultUnit: 'cup', units: { cup: 240, oz: 29.57, g: 1 }, per100: { calories: 1, protein: 0.1, fiber: 0, carbs: 0, fat: 0, micros: { ...emptyMicros(), potassium_mg: 49, magnesium_mg: 3 } } },
+  ];
+
+  function scaleFood(food, grams) {
+    const f = grams / 100;
+    const micros = {};
+    for (const m of MICRONUTRIENT_META) {
+      const v = food.per100.micros[m.key];
+      micros[m.key] = v === null || v === undefined ? null : round(v * f, 1);
+    }
+    return {
+      calories: round(food.per100.calories * f, 0),
+      protein: round(food.per100.protein * f, 1),
+      fiber: round(food.per100.fiber * f, 1),
+      carbs: round(food.per100.carbs * f, 1),
+      fat: round(food.per100.fat * f, 1),
+      micros,
+    };
+  }
+
+  function updateItemQty(item, newQty) {
+    const oldQty = item.displayQty || 1;
+    const ratio = newQty / oldQty;
+    item.displayQty = newQty;
+    const food = FOOD_DB.find(f => f.id === item.foodId);
+    if (food) {
+      item.grams = round(newQty * (food.units[item.displayUnit] || food.units[food.defaultUnit] || 100), 1);
+      Object.assign(item, scaleFood(food, item.grams));
+    } else if (item.per100) {
+      item.grams = round(item.grams * ratio, 1);
+      const f = item.grams / 100;
+      item.calories = round(item.per100.calories * f, 0);
+      item.protein = round(item.per100.protein * f, 1);
+      item.fiber = round(item.per100.fiber * f, 1);
+      item.carbs = round(item.per100.carbs * f, 1);
+      item.fat = round(item.per100.fat * f, 1);
+      const micros = {};
+      for (const m of MICRONUTRIENT_META) {
+        const v = item.per100.micros[m.key];
+        micros[m.key] = v === null || v === undefined ? null : round(v * f, 1);
+      }
+      item.micros = micros;
+    } else {
+      item.grams = round(item.grams * ratio, 1);
+      item.calories = round(item.calories * ratio, 0);
+      item.protein = round(item.protein * ratio, 1);
+      item.fiber = round(item.fiber * ratio, 1);
+      item.carbs = round(item.carbs * ratio, 1);
+      item.fat = round(item.fat * ratio, 1);
+    }
+  }
+
+  function computeTargets(p = state.profile) {
+    const sexConst = p.sex === 'M' ? 5 : -161;
+    const bmr = round(10 * p.weightKg + 6.25 * p.heightCm - 5 * p.age + sexConst, 0);
+    const tdee = round(bmr * (p.activityFactor || 1.375), 0);
+    const posNum = (v) => (v !== null && v !== undefined && v !== '' && Number(v) > 0 ? Number(v) : null);
+    const protein = posNum(p.proteinOverrideG) ?? round(p.weightKg * 1.0, 0);
+    const fiber = posNum(p.fiberOverrideG) ?? (p.sex === 'M' ? (p.age > 50 ? 30 : 38) : (p.age > 50 ? 21 : 25));
+    const calLow = posNum(p.calLowOverride) ?? Math.round((tdee - 75) / 50) * 50;
+    const calHigh = posNum(p.calHighOverride) ?? Math.round((tdee + 75) / 50) * 50;
+    const remainingLow = Math.max(400, calLow - protein * 4);
+    const remainingHigh = Math.max(400, calHigh - protein * 4);
+    const carbsLow = Math.round(((remainingLow * 0.50) / 4) / 5) * 5;
+    const carbsHigh = Math.round(((remainingHigh * 0.55) / 4) / 5) * 5;
+    const fatLow = Math.round(((remainingLow * 0.28) / 9) / 5) * 5;
+    const fatHigh = Math.round(((remainingHigh * 0.32) / 9) / 5) * 5;
+    return { bmr, tdee, protein, fiber, calLow, calHigh, carbsLow, carbsHigh, fatLow, fatHigh };
+  }
+
+  function sumEntries(entries) {
+    const totals = { calories: 0, protein: 0, fiber: 0, carbs: 0, fat: 0, micros: emptyMicros() };
+    const microHasVal = {};
+    for (const e of entries) {
+      totals.calories += Number(e.calories || 0);
+      totals.protein += Number(e.protein || 0);
+      totals.fiber += Number(e.fiber || 0);
+      totals.carbs += Number(e.carbs || 0);
+      totals.fat += Number(e.fat || 0);
+      if (e.micros) {
+        for (const m of MICRONUTRIENT_META) {
+          const v = e.micros[m.key];
+          if (v !== null && v !== undefined) {
+            totals.micros[m.key] = (totals.micros[m.key] || 0) + Number(v);
+            microHasVal[m.key] = true;
+          }
+        }
+      }
+    }
+    totals.calories = round(totals.calories, 0);
+    totals.protein = round(totals.protein, 1);
+    totals.fiber = round(totals.fiber, 1);
+    totals.carbs = round(totals.carbs, 1);
+    totals.fat = round(totals.fat, 1);
+    for (const m of MICRONUTRIENT_META) {
+      totals.micros[m.key] = microHasVal[m.key] ? round(totals.micros[m.key], 1) : null;
+    }
+    return totals;
+  }
+
+  function extractQtyAndUnit(part) {
+    const wordNums = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, half: 0.5, quarter: 0.25 };
+    const partForQty = part.replace(/\d+(?:\.\d+)?\s*%/g, ' ').trim();
+    let qty = 1;
+    let explicitQty = false;
+    const fracMatch = partForQty.match(/(\d+)\s*\/\s*(\d+)/);
+    const numMatch = partForQty.match(/(\d+(?:\.\d+)?)/);
+    if (fracMatch) {
+      qty = parseFloat(fracMatch[1]) / parseFloat(fracMatch[2]);
+      explicitQty = true;
+    } else if (numMatch) {
+      qty = parseFloat(numMatch[1]);
+      explicitQty = true;
+    } else {
+      for (const [word, val] of Object.entries(wordNums)) {
+        if (new RegExp(`\\b${word}\\b`).test(partForQty)) {
+          qty = val;
+          explicitQty = word !== 'a' && word !== 'an';
+          break;
+        }
+      }
+    }
+    const unitMap = {
+      g: 1, gram: 1, grams: 1,
+      oz: 28.35, ounce: 28.35, ounces: 28.35,
+      cup: 240, cups: 240,
+      tbsp: 15, tablespoon: 15, tablespoons: 15,
+      tsp: 5, teaspoon: 5, teaspoons: 5,
+      scoop: 30, scoops: 30,
+      slice: 32, slices: 32,
+      packet: 28, packets: 28,
+      serving: 100,
+    };
+    let unit = 'serving';
+    let gramsPerUnit = 100;
+    let explicitUnit = false;
+    for (const [word, g] of Object.entries(unitMap)) {
+      if (new RegExp(`\\b${word}\\b`).test(part)) {
+        unit = word.replace(/s$/, '');
+        gramsPerUnit = g;
+        explicitUnit = true;
+        break;
+      }
+    }
+    const query = part
+      .replace(/(\d+)\s*\/\s*(\d+)/g, ' ')
+      .replace(/\b\d+(?:\.\d+)?\b/g, ' ')
+      .replace(/\b(a|an|one|two|three|four|five|six|half|quarter|g|grams?|oz|ounces?|cups?|tbsp|tablespoons?|tsp|teaspoons?|scoops?|slices?|packets?|servings?|of|had|i|ate)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || part;
+    return { qty, explicitQty, unit, explicitUnit, gramsPerUnit, query };
+  }
+
+  async function searchUsdaFoods(query, apiKey) {
+    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        pageSize: 8,
+        dataType: ['Foundation', 'SR Legacy', 'Survey (FNDDS)', 'Branded'],
+      }),
+    });
+    if (!res.ok) throw new Error(`USDA API error (${res.status})`);
+    const data = await res.json();
+    return data.foods || [];
+  }
+
+  function usdaFoodToPer100(food) {
+    const list = food.foodNutrients || [];
+    const findN = (ids, names) => {
+      const hit = list.find(n => ids.includes(n.nutrientId) || (n.nutrientName && names.some(nm => n.nutrientName.toLowerCase().includes(nm))));
+      return hit && hit.value !== undefined && hit.value !== null ? Number(hit.value) : null;
+    };
+    return {
+      calories: findN([1008, 2047, 2048], ['energy']) ?? 0,
+      protein: findN([1003], ['protein']) ?? 0,
+      fiber: findN([1079], ['fiber, total dietary']) ?? 0,
+      carbs: findN([1005], ['carbohydrate']) ?? 0,
+      fat: findN([1004], ['total lipid']) ?? 0,
+      micros: {
+        iron_mg: findN([1089], ['iron, fe']),
+        calcium_mg: findN([1087], ['calcium, ca']),
+        potassium_mg: findN([1092], ['potassium, k']),
+        vitamin_c_mg: findN([1162], ['vitamin c']),
+        vitamin_d_mcg: findN([1114], ['vitamin d (d2 + d3)']),
+        magnesium_mg: findN([1090], ['magnesium, mg']),
+        sodium_mg: findN([1093], ['sodium, na']),
+      },
+    };
+  }
+
+  async function callGeminiParser(text, apiKey) {
+    const systemPrompt = `You parse meal descriptions into structured JSON for a nutrition tracker. NEVER invent nutrient values.
+Return ONLY valid JSON with this exact shape:
+{
+  "mealType": "breakfast"|"lunch"|"dinner"|"snack"|null,
+  "items": [
+    {
+      "query": "clean USDA search query (include brand if mentioned)",
+      "foodName": "human-readable name",
+      "quantity": 1,
+      "unit": "cup"|"oz"|"g"|"tbsp"|"tsp"|"slice"|"packet"|"medium"|"large"|"small"|"serving",
+      "grams": 100,
+      "assumptions": ["short note on portion/prep assumption"],
+      "confidence": "high"|"medium"|"low"
+    }
+  ],
+  "followUps": [
+    {
+      "itemIndex": 0,
+      "question": "short question ONLY if answer changes result by >=50 kcal, >=5g protein, or >=3g fiber",
+      "options": [
+        { "label": "3 oz", "quantity": 3, "unit": "oz", "grams": 85 },
+        { "label": "6 oz", "quantity": 6, "unit": "oz", "grams": 170 }
+      ]
+    }
+  ]
+}
+Include at most 2 followUps. If everything is clear, return "followUps": [].`;
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ parts: [{ text }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          maxOutputTokens: 2048,
+        },
+      }),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errData = await res.json();
+        detail = errData?.error?.message || detail;
+      } catch {}
+      throw new Error(`Gemini API error: ${detail}`);
+    }
+    const data = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const textPart = parts.find(p => typeof p.text === 'string' && p.text.trim()) || parts[0];
+    const raw = textPart?.text || '';
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const jsonText = (jsonMatch ? jsonMatch[0] : raw).replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    if (!jsonText) throw new Error('Gemini returned an empty response.');
+    return JSON.parse(jsonText);
+  }
+
+  async function parseNaturalInputWithUsda(text) {
+    const geminiKey = (state.profile.geminiApiKey || '').trim();
+    const apiKey = (state.profile.usdaApiKey || '').trim();
+    if (!geminiKey && !apiKey) return parseNaturalInput(text);
+
+    const lower = text.toLowerCase().trim();
+    const hour = new Date().getHours();
+    const defaultMealType = lower.includes('breakfast') ? 'breakfast'
+      : lower.includes('lunch') ? 'lunch'
+      : lower.includes('dinner') ? 'dinner'
+      : lower.includes('snack') ? 'snack'
+      : hour < 11 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 21 ? 'dinner' : 'snack';
+
+    // 1. Try Gemini Free Tier for structured parsing & smart follow-up questions
+    if (geminiKey) {
+      try {
+        const parsedJson = await callGeminiParser(text, geminiKey);
+        const mealType = parsedJson.mealType || defaultMealType;
+        const items = [];
+        for (const pItem of (parsedJson.items || [])) {
+          const grams = round(Number(pItem.grams) || 100, 1);
+          const qty = Number(pItem.quantity) || 1;
+          const unit = pItem.unit || 'serving';
+          let matched = null;
+
+          if (apiKey) {
+            try {
+              const matches = await searchUsdaFoods(pItem.query || pItem.foodName, apiKey);
+              if (matches.length > 0) {
+                const top = matches[0];
+                const per100 = usdaFoodToPer100(top);
+                const f = grams / 100;
+                const micros = {};
+                for (const m of MICRONUTRIENT_META) {
+                  const v = per100.micros[m.key];
+                  micros[m.key] = v === null || v === undefined ? null : round(v * f, 1);
+                }
+                matched = {
+                  foodId: null,
+                  usdaFdcId: top.fdcId,
+                  foodName: top.description,
+                  dataType: top.dataType || 'USDA',
+                  displayQty: qty,
+                  displayUnit: unit,
+                  grams,
+                  calories: round(per100.calories * f, 0),
+                  protein: round(per100.protein * f, 1),
+                  fiber: round(per100.fiber * f, 1),
+                  carbs: round(per100.carbs * f, 1),
+                  fat: round(per100.fat * f, 1),
+                  micros,
+                  per100,
+                  usdaOptions: matches.map(m => ({ fdcId: m.fdcId, name: m.description, dataType: m.dataType, per100: usdaFoodToPer100(m) })),
+                  assumptions: [...(pItem.assumptions || []), `Live USDA ${top.dataType} match (#${top.fdcId}) scaled to ${grams}g.`],
+                  confidence: pItem.confidence || 'medium',
+                  isEstimate: false,
+                };
+              }
+            } catch (err) {
+              console.warn('USDA lookup failed for Gemini item:', err);
+            }
+          }
+
+          if (!matched) {
+            const local = parseNaturalInput(pItem.query || pItem.foodName || '');
+            if (local.items.length > 0) {
+              matched = local.items[0];
+              matched.displayQty = qty;
+              matched.displayUnit = unit;
+              matched.grams = grams;
+              const food = FOOD_DB.find(f => f.id === matched.foodId);
+              if (food) Object.assign(matched, scaleFood(food, grams));
+              matched.assumptions = [...(pItem.assumptions || []), ...matched.assumptions];
+              matched.confidence = pItem.confidence || matched.confidence;
+            }
+          }
+          if (matched) items.push(matched);
+        }
+
+        const followUps = (parsedJson.followUps || []).slice(0, 2).map((fu, idx) => {
+          const targetItem = items[fu.itemIndex ?? 0];
+          if (!targetItem) return null;
+          return {
+            id: `gemini_fu_${idx}`,
+            question: fu.question,
+            options: (fu.options || []).map(opt => ({
+              label: opt.label,
+              action: () => {
+                targetItem.displayQty = Number(opt.quantity) || 1;
+                targetItem.displayUnit = opt.unit || targetItem.displayUnit;
+                const newGrams = round(Number(opt.grams) || targetItem.grams, 1);
+                const ratio = targetItem.grams > 0 ? newGrams / targetItem.grams : 1;
+                targetItem.grams = newGrams;
+                if (targetItem.per100) {
+                  const f = newGrams / 100;
+                  targetItem.calories = round(targetItem.per100.calories * f, 0);
+                  targetItem.protein = round(targetItem.per100.protein * f, 1);
+                  targetItem.fiber = round(targetItem.per100.fiber * f, 1);
+                  targetItem.carbs = round(targetItem.per100.carbs * f, 1);
+                  targetItem.fat = round(targetItem.per100.fat * f, 1);
+                } else {
+                  const food = FOOD_DB.find(f => f.id === targetItem.foodId);
+                  if (food) Object.assign(targetItem, scaleFood(food, newGrams));
+                  else {
+                    targetItem.calories = round(targetItem.calories * ratio, 0);
+                    targetItem.protein = round(targetItem.protein * ratio, 1);
+                    targetItem.fiber = round(targetItem.fiber * ratio, 1);
+                    targetItem.carbs = round(targetItem.carbs * ratio, 1);
+                    targetItem.fat = round(targetItem.fat * ratio, 1);
+                  }
+                }
+                targetItem.confidence = 'high';
+              },
+            })),
+          };
+        }).filter(Boolean);
+
+        if (items.length > 0) {
+          return { originalText: text, mealType, items, followUps, answered: {} };
+        }
+      } catch (err) {
+        console.warn('Gemini parser failed, falling back:', err);
+        showToast(err && err.message ? `${err.message} — using fallback` : 'Gemini parser failed — using fallback');
+      }
+    }
+
+    // 2. Existing USDA regex fallback when Gemini key is blank or fails
+    const mealType = defaultMealType;
+    const parts = lower.split(/\s+(?:and|with|\+|&)\s+|,/i).map(s => s.trim()).filter(Boolean);
+    const items = [];
+
+    for (const part of parts) {
+      const parsed = extractQtyAndUnit(part);
+      try {
+        const matches = await searchUsdaFoods(parsed.query, apiKey);
+        if (matches.length > 0) {
+          const top = matches[0];
+          const per100 = usdaFoodToPer100(top);
+          const grams = round(parsed.qty * parsed.gramsPerUnit, 1);
+          const f = grams / 100;
+          const micros = {};
+          for (const m of MICRONUTRIENT_META) {
+            const v = per100.micros[m.key];
+            micros[m.key] = v === null || v === undefined ? null : round(v * f, 1);
+          }
+          items.push({
+            foodId: null,
+            usdaFdcId: top.fdcId,
+            foodName: top.description,
+            dataType: top.dataType || 'USDA',
+            displayQty: parsed.qty,
+            displayUnit: parsed.unit,
+            grams,
+            calories: round(per100.calories * f, 0),
+            protein: round(per100.protein * f, 1),
+            fiber: round(per100.fiber * f, 1),
+            carbs: round(per100.carbs * f, 1),
+            fat: round(per100.fat * f, 1),
+            micros,
+            per100,
+            usdaOptions: matches.map(m => ({ fdcId: m.fdcId, name: m.description, dataType: m.dataType, per100: usdaFoodToPer100(m) })),
+            assumptions: [`Live USDA ${top.dataType} match (#${top.fdcId}) scaled to ${grams}g.`],
+            confidence: parsed.explicitUnit || parsed.explicitQty ? 'high' : 'medium',
+            isEstimate: false,
+          });
+          continue;
+        }
+      } catch (err) {
+        console.warn('USDA lookup failed, falling back to local list:', err);
+        showToast('USDA lookup failed — using local list');
+      }
+      // Fallback to local parser for this segment
+      const local = parseNaturalInput(part);
+      if (local.items.length > 0) items.push(...local.items);
+    }
+
+    return { originalText: text, mealType, items, followUps: [], answered: {} };
+  }
+
+  function parseNaturalInput(text) {
+    const lower = text.toLowerCase().trim();
+    const hour = new Date().getHours();
+    const mealType = lower.includes('breakfast') ? 'breakfast'
+      : lower.includes('lunch') ? 'lunch'
+      : lower.includes('dinner') ? 'dinner'
+      : lower.includes('snack') ? 'snack'
+      : hour < 11 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 21 ? 'dinner' : 'snack';
+
+    const wordNums = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, half: 0.5, quarter: 0.25 };
+    const aliases = [
+      { match: /2\s*%\s*milk|reduced[\s-]*fat\s*milk/, id: 'milk_2pct', unit: 'cup', askSize: false },
+      { match: /1\s*%\s*milk|low[\s-]*fat\s*milk/, id: 'milk_1pct', unit: 'cup', askSize: false },
+      { match: /skim\s*milk|non[\s-]*fat\s*milk|fat[\s-]*free\s*milk/, id: 'milk_skim', unit: 'cup', askSize: false },
+      { match: /almond\s*milk/, id: 'almond_milk', unit: 'cup', askSize: false },
+      { match: /oat\s*milk/, id: 'oat_milk', unit: 'cup', askSize: false },
+      { match: /whole\s*milk|\bmilk\b/, id: 'milk_whole', unit: 'cup', askSize: false },
+      { match: /cottage\s*cheese/, id: 'cottage_cheese', unit: 'cup', askSize: false },
+      { match: /cheddar|\bcheese\b/, id: 'cheddar', unit: 'oz', askSize: false },
+      { match: /oatmeal|oats/, id: 'oatmeal_packet', unit: 'packet', askSize: false },
+      { match: /orange/, id: 'orange', unit: 'medium', askSize: true },
+      { match: /\beggs?\b/, id: 'egg', unit: 'large', askSize: false },
+      { match: /yogurt/, id: 'greek_yogurt', unit: 'cup', askSize: false },
+      { match: /chicken/, id: 'chicken_breast', unit: 'oz', askPortion: true },
+      { match: /turkey/, id: 'turkey_breast', unit: 'oz', askPortion: true },
+      { match: /tofu/, id: 'tofu', unit: 'oz', askPortion: true },
+      { match: /tuna/, id: 'tuna', unit: 'oz', askSize: false },
+      { match: /protein\s*powder|whey|protein\s*shake/, id: 'protein_powder', unit: 'scoop', askSize: false },
+      { match: /brown rice|\brice\b/, id: 'rice_brown', unit: 'cup', askSize: false },
+      { match: /quinoa/, id: 'quinoa', unit: 'cup', askSize: false },
+      { match: /sweet\s*potato/, id: 'sweet_potato', unit: 'medium', askSize: false },
+      { match: /blueberr/, id: 'blueberries', unit: 'cup', askSize: false },
+      { match: /strawberr/, id: 'strawberries', unit: 'cup', askSize: false },
+      { match: /raspberr/, id: 'raspberries', unit: 'cup', askSize: false },
+      { match: /chia/, id: 'chia_seeds', unit: 'tbsp', askSize: false },
+      { match: /olive\s*oil|\boil\b/, id: 'olive_oil', unit: 'tbsp', askSize: false },
+      { match: /coffee|espresso|latte/, id: 'coffee', unit: 'cup', askSize: false },
+      { match: /banana/, id: 'banana', unit: 'medium', askSize: true },
+      { match: /apple/, id: 'apple', unit: 'medium', askSize: false },
+      { match: /salmon/, id: 'salmon', unit: 'oz', askPortion: true },
+      { match: /avocado/, id: 'avocado', unit: 'half', askSize: false },
+      { match: /black beans|beans/, id: 'black_beans', unit: 'cup', askSize: false },
+      { match: /broccoli/, id: 'broccoli', unit: 'cup', askSize: false },
+      { match: /almond/, id: 'almonds', unit: 'oz', askSize: false },
+      { match: /bread|toast/, id: 'bread_ww', unit: 'slice', askSize: false },
+      { match: /peanut butter|\bpb\b/, id: 'peanut_butter', unit: 'tbsp', askSize: false },
+      { match: /spinach/, id: 'spinach', unit: 'cup', askSize: false },
+    ];
+
+    const parts = lower.split(/\s+(?:and|with|\+|&)\s+|,/i).map(s => s.trim()).filter(Boolean);
+    const items = [];
+    const followUps = [];
+
+    for (const part of parts) {
+      const found = aliases.find(a => a.match.test(part));
+      if (!found) continue;
+      const food = FOOD_DB.find(f => f.id === found.id);
+      if (!food) continue;
+      // Detect quantity (ignore percentages like "2%" so "2% milk" parses as 1 cup)
+      const partForQty = part.replace(/\d+(?:\.\d+)?\s*%/g, ' ').trim();
+      let qty = 1;
+      let explicitQty = false;
+      const fracMatch = partForQty.match(/(\d+)\s*\/\s*(\d+)/);
+      const numMatch = partForQty.match(/(\d+(?:\.\d+)?)/);
+      if (fracMatch) {
+        qty = parseFloat(fracMatch[1]) / parseFloat(fracMatch[2]);
+        explicitQty = true;
+      } else if (numMatch) {
+        qty = parseFloat(numMatch[1]);
+        explicitQty = true;
+      } else {
+        for (const [word, val] of Object.entries(wordNums)) {
+          if (new RegExp(`\\b${word}\\b`).test(partForQty)) {
+            qty = val;
+            explicitQty = word !== 'a' && word !== 'an';
+            break;
+          }
+        }
+      }
+
+      // Detect explicit unit if present in the food's unit map
+      let unit = found.unit || food.defaultUnit;
+      let explicitUnit = false;
+      const unitAliases = {
+        g: 'g', gram: 'g', grams: 'g',
+        oz: 'oz', ounce: 'oz', ounces: 'oz',
+        cup: 'cup', cups: 'cup',
+        tbsp: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp',
+        tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
+        scoop: 'scoop', scoops: 'scoop',
+        can: 'can', cans: 'can',
+        packet: 'packet', packets: 'packet',
+        slice: 'slice', slices: 'slice',
+        fillet: 'fillet', serving: 'serving',
+        small: 'small', medium: 'medium', large: 'large',
+        half: 'half', whole: 'whole', handful: 'handful',
+      };
+      for (const [word, mapped] of Object.entries(unitAliases)) {
+        if (new RegExp(`\\b${word}\\b`).test(part) && food.units[mapped] !== undefined) {
+          unit = mapped;
+          explicitUnit = true;
+          break;
+        }
+      }
+
+      const grams = round(qty * (food.units[unit] || food.units[food.defaultUnit] || 100), 1);
+      const item = {
+        foodId: food.id,
+        foodName: food.name,
+        dataType: food.dataType,
+        displayQty: qty,
+        displayUnit: unit,
+        grams,
+        ...scaleFood(food, grams),
+        assumptions: [`Matched "${part}" to ${food.name} (${qty} ${unit} ≈ ${grams}g).`],
+        confidence: explicitUnit || explicitQty ? 'high' : 'medium',
+        isEstimate: false,
+      };
+      items.push(item);
+
+      // Ask at most 2 concise follow-ups only when portion materially changes protein/calories
+      if (followUps.length < 2 && found.askPortion && !explicitUnit && !explicitQty) {
+        const fuId = `portion_${food.id}_${items.length}`;
+        followUps.push({
+          id: fuId,
+          question: `How big was your ${food.name.split(',')[0].toLowerCase()}?`,
+          options: [
+            { label: '3 oz', action: () => { item.displayQty = 3; item.displayUnit = 'oz'; updateItemQty(item, 3); item.confidence = 'high'; } },
+            { label: '4 oz', action: () => { item.displayQty = 4; item.displayUnit = 'oz'; updateItemQty(item, 4); item.confidence = 'high'; } },
+            { label: '6 oz', action: () => { item.displayQty = 6; item.displayUnit = 'oz'; updateItemQty(item, 6); item.confidence = 'high'; } },
+          ],
+        });
+      }
+    }
+
+    if (items.length === 0) {
+      items.push({
+        foodId: null,
+        foodName: text.trim(),
+        dataType: 'Estimate',
+        displayQty: 1,
+        displayUnit: 'serving',
+        grams: 100,
+        calories: 180,
+        protein: 6,
+        fiber: 2,
+        carbs: 22,
+        fat: 7,
+        micros: MICRONUTRIENT_META.reduce((acc, m) => ({ ...acc, [m.key]: null }), {}),
+        assumptions: ['No exact local match found; saved as a rough estimate you can edit or swap.'],
+        confidence: 'low',
+        isEstimate: true,
+      });
+    }
+
+    return { originalText: text, mealType, items, followUps, answered: {} };
+  }
+
+  // =========================================================================
+  // 6. BOOTSTRAP CLEAN STATE (No automatic sample data)
+  // =========================================================================
+  function seedSampleDataIfNeeded() {
+    // Sample seeding disabled so the tracker starts completely clean for real use.
+    if (!localStorage.getItem(STORAGE_KEYS.SEEDED)) {
+      localStorage.setItem(STORAGE_KEYS.SEEDED, 'true');
+    }
+  }
+
+  // =========================================================================
+  // 7. NAVIGATION & RENDERING
+  // =========================================================================
+  const NAV_ITEMS = [
+    { id: 'today', label: 'Today', icon: '<path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364-.707-.707M6.343 6.343l-.707-.707m12.728 0-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/>' },
+    { id: 'history', label: 'History', icon: '<path d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/>' },
+    { id: 'trends', label: 'Trends', icon: '<path d="M3 17l6-6 4 4 8-8M14 7h7v7"/>' },
+    { id: 'settings', label: 'Settings', icon: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09c-.74 0-1.25.4-1.51 1Z"/>' },
+  ];
+
+  function renderNav() {
+    const desk = document.getElementById('desktop-nav');
+    desk.innerHTML = NAV_ITEMS.map(item => `
+      <button data-route="${item.id}" class="nav-btn px-3.5 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 ${state.route === item.id ? 'bg-sage-100 text-sage-800' : 'text-warm-600 hover:bg-warm-100'}">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">${item.icon}</svg>
+        ${item.label}
+      </button>
+    `).join('');
+
+    const mob = document.querySelector('#mobile-nav > div');
+    mob.innerHTML = NAV_ITEMS.map(item => `
+      <button data-route="${item.id}" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors ${state.route === item.id ? 'text-sage-700 bg-sage-50' : 'text-warm-500'}">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">${item.icon}</svg>
+        <span class="text-[11px] font-medium mt-0.5">${item.label}</span>
+      </button>
+    `).join('');
+
+    document.getElementById('mobile-date-label').textContent = formatDatePretty(getTodayStr());
+
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.route = btn.dataset.route;
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+  }
+
+  function render() {
+    renderNav();
+    const app = document.getElementById('app');
+    if (state.route === 'today') app.innerHTML = renderToday();
+    else if (state.route === 'history') app.innerHTML = renderHistory();
+    else if (state.route === 'trends') app.innerHTML = renderTrends();
+    else if (state.route === 'settings') app.innerHTML = renderSettings();
+    bindRouteEvents();
+  }
+
+  // =========================================================================
+  // 8. VIEW: TODAY
+  // =========================================================================
+  function renderToday() {
+    const today = getTodayStr();
+    const targets = computeTargets();
+    const todayEntries = state.entries.filter(e => e.loggedDate === today);
+    const totals = sumEntries(todayEntries);
+
+    const pPct = Math.min(100, Math.round((totals.protein / targets.protein) * 100));
+    const fPct = Math.min(100, Math.round((totals.fiber / targets.fiber) * 100));
+    const pRem = Math.max(0, round(targets.protein - totals.protein, 1));
+    const fRem = Math.max(0, round(targets.fiber - totals.fiber, 1));
+
+    const yesterday = shiftDate(today, -1);
+    const hasYesterdayBreakfast = state.entries.some(e => e.loggedDate === yesterday && e.mealType === 'breakfast');
+
+    // Recent unique foods for one-tap re-log
+    const recentFoods = [];
+    const seen = new Set();
+    for (let i = state.entries.length - 1; i >= 0; i--) {
+      const e = state.entries[i];
+      if (!seen.has(e.foodName)) {
+        seen.add(e.foodName);
+        recentFoods.push(e);
+      }
+      if (recentFoods.length >= 6) break;
+    }
+
+    const grouped = MEAL_TYPES.map(mt => ({
+      type: mt,
+      label: MEAL_LABELS[mt],
+      entries: todayEntries.filter(e => e.mealType === mt),
+    }));
+
+    return `
+      <div class="space-y-5">
+        <!-- Heading -->
+        <div class="flex items-end justify-between">
+          <div>
+            <p class="text-xs font-medium text-warm-500 uppercase tracking-wider">${formatDatePretty(today)}</p>
+            <h1 class="text-2xl font-semibold text-warm-900 tracking-tight">Today</h1>
+          </div>
+          <label class="flex items-center gap-2 text-xs text-warm-600 cursor-pointer select-none bg-white px-3 py-1.5 rounded-full border border-warm-200">
+            <input type="checkbox" id="toggle-partial-today" class="accent-sage-600" ${state.dayMeta[today]?.isPartial ? 'checked' : ''} />
+            Partial day
+          </label>
+        </div>
+
+        <!-- Primary Goal Cards: Protein & Fiber -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="bg-white rounded-2xl p-5 border border-warm-200 shadow-xs">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium text-sage-800">Protein</span>
+              <span class="text-xs font-medium text-sage-700 bg-sage-50 px-2.5 py-0.5 rounded-full">${pRem > 0 ? `${pRem}g remaining` : 'Target reached'}</span>
+            </div>
+            <div class="flex items-baseline gap-1.5 mb-3">
+              <span class="text-3xl font-semibold text-warm-900 tabular-nums">${totals.protein}g</span>
+              <span class="text-sm text-warm-500">/ ${targets.protein}g</span>
+            </div>
+            <div class="w-full h-2.5 bg-sage-100 rounded-full overflow-hidden">
+              <div class="h-full bg-sage-600 rounded-full transition-all duration-500" style="width:${pPct}%"></div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl p-5 border border-warm-200 shadow-xs">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium text-sage-800">Fiber</span>
+              <span class="text-xs font-medium text-sage-700 bg-sage-50 px-2.5 py-0.5 rounded-full">${fRem > 0 ? `${fRem}g remaining` : 'Target reached'}</span>
+            </div>
+            <div class="flex items-baseline gap-1.5 mb-3">
+              <span class="text-3xl font-semibold text-warm-900 tabular-nums">${totals.fiber}g</span>
+              <span class="text-sm text-warm-500">/ ${targets.fiber}g</span>
+            </div>
+            <div class="w-full h-2.5 bg-sage-100 rounded-full overflow-hidden">
+              <div class="h-full bg-sage-500 rounded-full transition-all duration-500" style="width:${fPct}%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Secondary Neutral Macro Row -->
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="bg-white rounded-xl p-3.5 border border-warm-200 text-center">
+            <p class="text-[11px] font-medium text-warm-500 uppercase tracking-wide">Calories</p>
+            <p class="text-lg font-semibold text-warm-800 tabular-nums mt-0.5">${totals.calories.toLocaleString()}</p>
+            <p class="text-[11px] text-warm-400">Ref: ${targets.calLow.toLocaleString()}–${targets.calHigh.toLocaleString()}</p>
+          </div>
+          <div class="bg-white rounded-xl p-3.5 border border-warm-200 text-center">
+            <p class="text-[11px] font-medium text-warm-500 uppercase tracking-wide">Carbs</p>
+            <p class="text-lg font-semibold text-warm-800 tabular-nums mt-0.5">${totals.carbs}g</p>
+            <p class="text-[11px] text-warm-400">Ref: ${targets.carbsLow}–${targets.carbsHigh}g</p>
+          </div>
+          <div class="bg-white rounded-xl p-3.5 border border-warm-200 text-center">
+            <p class="text-[11px] font-medium text-warm-500 uppercase tracking-wide">Fat</p>
+            <p class="text-lg font-semibold text-warm-800 tabular-nums mt-0.5">${totals.fat}g</p>
+            <p class="text-[11px] text-warm-400">Ref: ${targets.fatLow}–${targets.fatHigh}g</p>
+          </div>
+        </div>
+
+        <!-- Collapsible Micronutrients -->
+        <div class="bg-white rounded-2xl border border-warm-200 overflow-hidden">
+          <button id="toggle-micros" class="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-warm-50 transition-colors">
+            <span class="text-sm font-medium text-warm-800">Micronutrients (DRI reference)</span>
+            <span class="text-xs text-warm-500 flex items-center gap-1">
+              ${state.collapsedMicros ? 'Show' : 'Hide'}
+              <svg class="w-4 h-4 transition-transform ${state.collapsedMicros ? '' : 'rotate-180'}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </span>
+          </button>
+          ${state.collapsedMicros ? '' : `
+            <div class="px-5 pb-4 pt-1 border-t border-warm-100 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+              ${MICRONUTRIENT_META.map(m => {
+                const val = totals.micros[m.key];
+                const isUnknown = val === null || val === undefined;
+                const pct = isUnknown ? 0 : Math.min(100, Math.round((val / m.dri) * 100));
+                return `
+                  <div>
+                    <div class="flex items-center justify-between text-xs mb-1">
+                      <span class="text-warm-700 font-medium">${m.label}</span>
+                      <span class="text-warm-500 tabular-nums">${isUnknown ? 'unknown' : `${val} / ${m.dri} ${m.unit}`}</span>
+                    </div>
+                    <div class="w-full h-1.5 bg-warm-100 rounded-full overflow-hidden">
+                      <div class="h-full bg-sage-400 rounded-full" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- Natural Language Log Box -->
+        <div class="bg-white rounded-2xl p-4 sm:p-5 border border-warm-200 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <label for="nl-input" class="text-sm font-medium text-warm-900">Quick Log</label>
+            <button id="btn-manual-label" class="text-xs font-medium text-sage-700 hover:underline">+ Enter label values</button>
+          </div>
+          <form id="nl-form" class="flex flex-col sm:flex-row gap-2.5">
+            <input
+              id="nl-input"
+              type="text"
+              value="${esc(state.logInput)}"
+              placeholder="e.g. I had 1 packet of oatmeal and an orange"
+              class="flex-1 px-4 py-3 rounded-xl bg-warm-50 border border-warm-200 text-sm text-warm-900 placeholder:text-warm-400 focus:outline-none focus:ring-2 focus:ring-sage-400/50 focus:border-sage-400"
+            />
+            <button type="submit" class="px-5 py-3 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-sm font-medium transition-colors shrink-0">
+              Parse & Review
+            </button>
+          </form>
+
+          <!-- Quick Log Bar -->
+          <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+            ${hasYesterdayBreakfast ? `
+              <button id="btn-same-bfast" class="shrink-0 text-xs font-medium px-3 py-1.5 rounded-full bg-sage-50 text-sage-800 border border-sage-200 hover:bg-sage-100 transition-colors">
+                Same breakfast as yesterday
+              </button>
+            ` : ''}
+            ${state.savedMeals.map(sm => `
+              <button data-saved-id="${sm.id}" class="btn-relog-saved shrink-0 text-xs font-medium px-3 py-1.5 rounded-full bg-warm-100 text-warm-700 hover:bg-warm-200 transition-colors">
+                ★ ${esc(sm.name)}
+              </button>
+            `).join('')}
+            ${recentFoods.slice(0, 4).map(rf => `
+              <button data-recent-id="${rf.id}" class="btn-relog-recent shrink-0 text-xs px-3 py-1.5 rounded-full border border-warm-200 text-warm-600 hover:bg-warm-50 transition-colors">
+                + ${esc(rf.foodName.split(',')[0])}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Pending Review Card -->
+        ${state.pendingReview ? renderReviewCard() : ''}
+
+        <!-- Today's Meals -->
+        <div class="space-y-4">
+          <h2 class="text-sm font-semibold text-warm-700 uppercase tracking-wider">Logged Today</h2>
+          ${grouped.map(g => `
+            <div class="bg-white rounded-2xl border border-warm-200 overflow-hidden">
+              <div class="px-4 py-3 bg-warm-50/70 border-b border-warm-100 flex items-center justify-between">
+                <span class="text-sm font-semibold text-warm-800">${g.label}</span>
+                <div class="flex items-center gap-3">
+                  <span class="text-xs text-warm-500 tabular-nums">${round(g.entries.reduce((s, e) => s + Number(e.protein || 0), 0), 1)}g P · ${round(g.entries.reduce((s, e) => s + Number(e.fiber || 0), 0), 1)}g F</span>
+                  ${g.entries.length > 0 ? `<button data-save-meal="${g.type}" class="btn-save-meal text-[11px] font-medium text-sage-700 hover:underline">Save meal</button>` : ''}
+                </div>
+              </div>
+              ${g.entries.length === 0 ? `
+                <p class="px-4 py-4 text-xs text-warm-400">Nothing logged yet.</p>
+              ` : `
+                <ul class="divide-y divide-warm-100">
+                  ${g.entries.map(e => `
+                    <li class="px-4 py-3 flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <p class="text-sm font-medium text-warm-900 truncate">
+                          ${esc(e.foodName)}
+                          ${e.isEstimate ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-warm-100 text-warm-600">Estimate</span>' : ''}
+                        </p>
+                        <p class="text-xs text-warm-500 mt-0.5 tabular-nums">
+                          ${e.displayQty} ${esc(e.displayUnit)} (${e.grams}g) · ${e.protein}g P · ${e.fiber}g F · ${e.calories} kcal
+                        </p>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button data-edit-id="${e.id}" class="btn-edit-entry px-2.5 py-1.5 text-xs text-warm-600 hover:bg-warm-100 rounded-lg">Edit</button>
+                        <button data-del-id="${e.id}" class="btn-del-entry px-2.5 py-1.5 text-xs text-warm-500 hover:bg-warm-100 rounded-lg">Delete</button>
+                      </div>
+                    </li>
+                  `).join('')}
+                </ul>
+              `}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderReviewCard() {
+    const rev = state.pendingReview;
+    const unanswered = rev.followUps.filter(f => !rev.answered[f.id]);
+    return `
+      <div class="bg-sage-50/70 rounded-2xl p-4 sm:p-5 border border-sage-200 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-sage-900">Review before saving</h3>
+            <p class="text-xs text-sage-700">"${esc(rev.originalText)}"</p>
+          </div>
+          <select id="review-meal-type" class="text-xs font-medium bg-white border border-sage-200 rounded-lg px-2.5 py-1.5 text-warm-800">
+            ${MEAL_TYPES.map(mt => `<option value="${mt}" ${rev.mealType === mt ? 'selected' : ''}>${MEAL_LABELS[mt]}</option>`).join('')}
+          </select>
+        </div>
+
+        ${unanswered.length > 0 ? `
+          <div class="space-y-2.5 bg-white rounded-xl p-3.5 border border-sage-200">
+            ${unanswered.map(f => `
+              <div>
+                <p class="text-xs font-medium text-warm-800 mb-2">${esc(f.question)}</p>
+                <div class="flex flex-wrap gap-2">
+                  ${f.options.map((o, idx) => `
+                    <button data-fu-id="${f.id}" data-fu-idx="${idx}" class="btn-fu-opt text-xs px-3 py-1.5 rounded-full bg-sage-50 border border-sage-200 text-sage-800 hover:bg-sage-100 font-medium">${esc(o.label)}</button>
+                  `).join('')}
+                  <button data-fu-skip="${f.id}" class="btn-fu-skip text-xs px-3 py-1.5 rounded-full bg-warm-100 text-warm-600 hover:bg-warm-200">Just estimate</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="space-y-2.5">
+          ${rev.items.map((item, idx) => `
+            <div class="bg-white rounded-xl p-3.5 border border-warm-200 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-sm font-medium text-warm-900">${esc(item.foodName)}</p>
+                  <p class="text-[11px] text-warm-500 mt-0.5 tabular-nums">${item.grams}g · ${item.calories} kcal · ${item.protein}g P · ${item.fiber}g F · ${item.carbs}g C · ${item.fat}g Fat</p>
+                </div>
+                <span class="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full ${item.confidence === 'high' ? 'bg-sage-100 text-sage-800' : item.confidence === 'medium' ? 'bg-warm-100 text-warm-700' : 'bg-warm-200 text-warm-800'}">${item.confidence}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="text-xs text-warm-500 flex items-center gap-1">
+                  Qty:
+                  <input data-rev-idx="${idx}" type="number" step="0.1" min="0.1" value="${item.displayQty}" class="rev-qty w-16 px-2 py-1 rounded-lg border border-warm-200 text-xs text-warm-900" />
+                  <span class="text-warm-600">${esc(item.displayUnit)}</span>
+                </label>
+                <select data-swap-idx="${idx}" class="rev-swap text-xs px-2 py-1 rounded-lg border border-warm-200 bg-warm-50 text-warm-700 max-w-[200px]">
+                  <option value="">Swap food…</option>
+                  ${(item.usdaOptions || []).map(o => `<option value="usda:${o.fdcId}" ${o.fdcId === item.usdaFdcId ? 'selected' : ''}>[USDA] ${esc(o.name)}</option>`).join('')}
+                  ${FOOD_DB.map(f => `<option value="${f.id}" ${f.id === item.foodId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
+                </select>
+                <button data-remove-idx="${idx}" class="rev-remove text-xs text-warm-500 hover:underline ml-auto">Remove</button>
+              </div>
+              ${item.assumptions.length ? `<p class="text-[11px] text-warm-500 italic">Assumptions: ${esc(item.assumptions.join(' '))}</p>` : ''}
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-1">
+          <button id="btn-cancel-review" class="px-4 py-2 rounded-xl text-xs font-medium text-warm-600 hover:bg-warm-200/60">Cancel</button>
+          <button id="btn-save-review" class="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-medium">Save to Today</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // 9. VIEW: HISTORY
+  // =========================================================================
+  function renderHistory() {
+    const today = getTodayStr();
+    if (!state.historyMonth) state.historyMonth = today.slice(0, 7);
+    if (!state.selectedHistoryDate) state.selectedHistoryDate = today;
+
+    const [y, m] = state.historyMonth.split('-').map(Number);
+    const firstDay = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+
+    const loggedDates = new Set(state.entries.map(e => e.loggedDate));
+
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push('<div></div>');
+    for (let d = 1; d <= daysInMonth; d++) {
+      const ds = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isSelected = ds === state.selectedHistoryDate;
+      const hasLogs = loggedDates.has(ds);
+      const isPartial = !!state.dayMeta[ds]?.isPartial;
+      cells.push(`
+        <button data-cal-date="${ds}" class="btn-cal-date aspect-square rounded-xl flex flex-col items-center justify-center text-sm transition-colors ${isSelected ? 'bg-sage-600 text-white font-semibold' : hasLogs ? 'bg-sage-50 text-sage-900 hover:bg-sage-100' : 'text-warm-500 hover:bg-warm-100'}">
+          <span>${d}</span>
+          ${hasLogs ? `<span class="w-1.5 h-1.5 rounded-full mt-0.5 ${isSelected ? 'bg-white' : isPartial ? 'bg-warm-400' : 'bg-sage-600'}"></span>` : ''}
+        </button>
+      `);
+    }
+
+    const q = state.historySearch.trim().toLowerCase();
+    const filtered = q
+      ? state.entries.filter(e => (e.foodName + ' ' + (e.originalText || '')).toLowerCase().includes(q)).sort((a, b) => b.loggedDate.localeCompare(a.loggedDate))
+      : state.entries.filter(e => e.loggedDate === state.selectedHistoryDate);
+
+    const dayTotals = sumEntries(state.entries.filter(e => e.loggedDate === state.selectedHistoryDate));
+
+    return `
+      <div class="space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-semibold text-warm-900 tracking-tight">History</h1>
+            <p class="text-xs text-warm-500">Immutable nutrient snapshots stored locally.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-export-json" class="px-3 py-1.5 rounded-lg bg-white border border-warm-200 text-xs font-medium text-warm-700 hover:bg-warm-50">Export JSON</button>
+            <button id="btn-export-csv" class="px-3 py-1.5 rounded-lg bg-white border border-warm-200 text-xs font-medium text-warm-700 hover:bg-warm-50">Export CSV</button>
+            <label class="px-3 py-1.5 rounded-lg bg-sage-600 text-white text-xs font-medium hover:bg-sage-700 cursor-pointer">
+              Import JSON
+              <input id="input-import-json" type="file" accept="application/json" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Calendar -->
+        <div class="bg-white rounded-2xl p-4 sm:p-5 border border-warm-200">
+          <div class="flex items-center justify-between mb-4">
+            <button id="cal-prev" class="px-3 py-1.5 rounded-lg hover:bg-warm-100 text-sm text-warm-600">← Prev</button>
+            <span class="font-semibold text-warm-900 text-sm">${monthLabel}</span>
+            <button id="cal-next" class="px-3 py-1.5 rounded-lg hover:bg-warm-100 text-sm text-warm-600">Next →</button>
+          </div>
+          <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-warm-400 mb-2">
+            <div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>
+          </div>
+          <div class="grid grid-cols-7 gap-1">${cells.join('')}</div>
+          <div class="flex items-center gap-4 mt-3 text-[11px] text-warm-500">
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-sage-600"></span>Logged day</span>
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-warm-400"></span>Partial day</span>
+          </div>
+        </div>
+
+        <!-- Search -->
+        <input id="history-search" type="text" value="${esc(state.historySearch)}" placeholder="Search entries by food name or original text..." class="w-full px-4 py-2.5 rounded-xl bg-white border border-warm-200 text-sm text-warm-900 focus:outline-none focus:ring-2 focus:ring-sage-400/50" />
+
+        <!-- Entries for Selected Day or Search -->
+        <div class="bg-white rounded-2xl border border-warm-200 overflow-hidden">
+          <div class="px-4 py-3 bg-warm-50 border-b border-warm-100 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold text-warm-800">${q ? `Search results (${filtered.length})` : formatDatePretty(state.selectedHistoryDate)}</span>
+            ${q ? '' : `
+              <div class="flex items-center gap-3 text-xs text-warm-600">
+                <span class="tabular-nums">${dayTotals.protein}g P · ${dayTotals.fiber}g F · ${dayTotals.calories} kcal</span>
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input id="hist-partial" type="checkbox" class="accent-sage-600" ${state.dayMeta[state.selectedHistoryDate]?.isPartial ? 'checked' : ''} />
+                  Partial
+                </label>
+                <button id="btn-add-past" class="text-sage-700 font-medium hover:underline">+ Add entry</button>
+              </div>
+            `}
+          </div>
+          ${filtered.length === 0 ? `<p class="px-4 py-6 text-xs text-warm-400 text-center">No entries found.</p>` : `
+            <ul class="divide-y divide-warm-100">
+              ${filtered.map(e => `
+                <li class="px-4 py-3 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-warm-900 truncate">${esc(e.foodName)}</p>
+                    <p class="text-xs text-warm-500 mt-0.5 tabular-nums">
+                      ${q ? `${e.loggedDate} · ` : ''}${MEAL_LABELS[e.mealType] || e.mealType} · ${e.displayQty} ${esc(e.displayUnit)} (${e.grams}g) · ${e.protein}g P · ${e.fiber}g F · ${e.calories} kcal
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button data-edit-id="${e.id}" class="btn-edit-entry px-2.5 py-1.5 text-xs text-warm-600 hover:bg-warm-100 rounded-lg">Edit</button>
+                    <button data-del-id="${e.id}" class="btn-del-entry px-2.5 py-1.5 text-xs text-warm-500 hover:bg-warm-100 rounded-lg">Delete</button>
+                  </div>
+                </li>
+              `).join('')}
+            </ul>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // 10. VIEW: TRENDS
+  // =========================================================================
+  function renderTrends() {
+    const today = getTodayStr();
+    const targets = computeTargets();
+    const days = state.trendDays;
+    const dateList = [];
+    for (let i = days - 1; i >= 0; i--) dateList.push(shiftDate(today, -i));
+
+    const loggedDays = [];
+    let partialCount = 0;
+    for (const d of dateList) {
+      const es = state.entries.filter(e => e.loggedDate === d);
+      if (es.length > 0) {
+        const isPartial = !!state.dayMeta[d]?.isPartial;
+        if (isPartial) partialCount++;
+        loggedDays.push({ date: d, entries: es, totals: sumEntries(es), isPartial });
+      }
+    }
+
+    const n = loggedDays.length || 1;
+    const fullDays = loggedDays.filter(d => !d.isPartial);
+    const avgBase = fullDays.length > 0 ? fullDays : loggedDays;
+    const an = avgBase.length || 1;
+
+    const avgProtein = round(avgBase.reduce((s, d) => s + d.totals.protein, 0) / an, 1);
+    const avgFiber = round(avgBase.reduce((s, d) => s + d.totals.fiber, 0) / an, 1);
+    const avgCals = round(avgBase.reduce((s, d) => s + d.totals.calories, 0) / an, 0);
+    const avgCarbs = round(avgBase.reduce((s, d) => s + d.totals.carbs, 0) / an, 1);
+    const avgFat = round(avgBase.reduce((s, d) => s + d.totals.fat, 0) / an, 1);
+
+    const pMetPct = loggedDays.length ? Math.round((avgBase.filter(d => d.totals.protein >= targets.protein).length / an) * 100) : 0;
+    const fMetPct = loggedDays.length ? Math.round((avgBase.filter(d => d.totals.fiber >= targets.fiber).length / an) * 100) : 0;
+
+    // Micronutrient averages (missing = unknown, excluded from denominator)
+    const microSummary = MICRONUTRIENT_META.map(m => {
+      const vals = avgBase.map(d => d.totals.micros[m.key]).filter(v => v !== null && v !== undefined);
+      if (vals.length === 0) return { ...m, avg: null, pct: null, count: 0 };
+      const avg = round(vals.reduce((a, b) => a + b, 0) / vals.length, 1);
+      return { ...m, avg, pct: Math.round((avg / m.dri) * 100), count: vals.length };
+    });
+
+    // Top sources
+    const inRangeEntries = loggedDays.flatMap(d => d.entries);
+    const byFood = {};
+    for (const e of inRangeEntries) {
+      const k = e.foodName.split(',')[0];
+      if (!byFood[k]) byFood[k] = { name: k, protein: 0, fiber: 0 };
+      byFood[k].protein += Number(e.protein || 0);
+      byFood[k].fiber += Number(e.fiber || 0);
+    }
+    const topProtein = Object.values(byFood).sort((a, b) => b.protein - a.protein).slice(0, 5);
+    const topFiber = Object.values(byFood).sort((a, b) => b.fiber - a.fiber).slice(0, 5);
+
+    // Protein distribution by meal
+    const mealProtein = { breakfast: 0, lunch: 0, dinner: 0, snack: 0 };
+    for (const e of inRangeEntries) mealProtein[e.mealType] = (mealProtein[e.mealType] || 0) + Number(e.protein || 0);
+    const totalMealP = Object.values(mealProtein).reduce((a, b) => a + b, 0) || 1;
+
+    const maxPBar = Math.max(targets.protein * 1.15, ...loggedDays.map(d => d.totals.protein), 1);
+    const maxFBar = Math.max(targets.fiber * 1.15, ...loggedDays.map(d => d.totals.fiber), 1);
+
+    return `
+      <div class="space-y-5">
+        <div class="flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-semibold text-warm-900 tracking-tight">Overview & Trends</h1>
+            <p class="text-xs text-warm-500">${loggedDays.length} logged day${loggedDays.length === 1 ? '' : 's'} shown${partialCount ? ` · ${partialCount} partial flagged` : ''} · unlogged days excluded</p>
+          </div>
+          <div class="flex bg-white border border-warm-200 rounded-xl p-1">
+            ${[7, 30, 90].map(d => `
+              <button data-trend-days="${d}" class="btn-trend-days px-3 py-1 rounded-lg text-xs font-medium ${state.trendDays === d ? 'bg-sage-600 text-white' : 'text-warm-600 hover:bg-warm-100'}">${d}d</button>
+            `).join('')}
+          </div>
+        </div>
+
+        ${loggedDays.length === 0 ? `
+          <div class="bg-white rounded-2xl p-8 border border-warm-200 text-center text-sm text-warm-500">No logged days in this window yet.</div>
+        ` : `
+          <!-- Summary Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="bg-white rounded-2xl p-5 border border-warm-200">
+              <div class="flex items-baseline justify-between mb-1">
+                <span class="text-sm font-medium text-sage-800">Protein Avg</span>
+                <span class="text-xs text-sage-700 bg-sage-50 px-2 py-0.5 rounded-full">${pMetPct}% of days met</span>
+              </div>
+              <p class="text-2xl font-semibold text-warm-900 tabular-nums">${avgProtein}g <span class="text-xs font-normal text-warm-500">/ ${targets.protein}g target</span></p>
+              <div class="mt-4 flex items-end gap-1 h-24">
+                ${loggedDays.slice(-14).map(d => `
+                  <div class="flex-1 flex flex-col items-center gap-1 group relative">
+                    <div class="w-full rounded-t-md ${d.isPartial ? 'bg-warm-300' : d.totals.protein >= targets.protein ? 'bg-sage-600' : 'bg-sage-300'}" style="height:${Math.max(4, Math.round((d.totals.protein / maxPBar) * 80))}px" title="${d.date}: ${d.totals.protein}g${d.isPartial ? ' (partial)' : ''}"></div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-5 border border-warm-200">
+              <div class="flex items-baseline justify-between mb-1">
+                <span class="text-sm font-medium text-sage-800">Fiber Avg</span>
+                <span class="text-xs text-sage-700 bg-sage-50 px-2 py-0.5 rounded-full">${fMetPct}% of days met</span>
+              </div>
+              <p class="text-2xl font-semibold text-warm-900 tabular-nums">${avgFiber}g <span class="text-xs font-normal text-warm-500">/ ${targets.fiber}g target</span></p>
+              <div class="mt-4 flex items-end gap-1 h-24">
+                ${loggedDays.slice(-14).map(d => `
+                  <div class="flex-1 flex flex-col items-center gap-1">
+                    <div class="w-full rounded-t-md ${d.isPartial ? 'bg-warm-300' : d.totals.fiber >= targets.fiber ? 'bg-sage-500' : 'bg-sage-200'}" style="height:${Math.max(4, Math.round((d.totals.fiber / maxFBar) * 80))}px" title="${d.date}: ${d.totals.fiber}g${d.isPartial ? ' (partial)' : ''}"></div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- Neutral Macros -->
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="bg-white rounded-xl p-3.5 border border-warm-200 text-center">
+              <p class="text-[11px] font-medium text-warm-500 uppercase">Avg Calories</p>
+              <p class="text-lg font-semibold text-warm-800 tabular-nums mt-0.5">${avgCals.toLocaleString()}</p>
+            </div>
+            <div class="bg-white rounded-xl p-3.5 border border-warm-200 text-center">
+              <p class="text-[11px] font-medium text-warm-500 uppercase">Avg Carbs</p>
+              <p class="text-lg font-semibold text-warm-800 tabular-nums mt-0.5">${avgCarbs}g</p>
+            </div>
+            <div class="bg-white rounded-xl p-3.5 border border-warm-200 text-center">
+              <p class="text-[11px] font-medium text-warm-500 uppercase">Avg Fat</p>
+              <p class="text-lg font-semibold text-warm-800 tabular-nums mt-0.5">${avgFat}g</p>
+            </div>
+          </div>
+
+          <!-- Top Sources -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="bg-white rounded-2xl p-5 border border-warm-200">
+              <h3 class="text-sm font-semibold text-warm-800 mb-3">Top Protein Sources</h3>
+              <ul class="space-y-2 text-xs">
+                ${topProtein.map(s => `<li class="flex justify-between"><span class="text-warm-700">${esc(s.name)}</span><span class="font-medium text-warm-900 tabular-nums">${round(s.protein, 1)}g</span></li>`).join('')}
+              </ul>
+            </div>
+            <div class="bg-white rounded-2xl p-5 border border-warm-200">
+              <h3 class="text-sm font-semibold text-warm-800 mb-3">Top Fiber Sources</h3>
+              <ul class="space-y-2 text-xs">
+                ${topFiber.map(s => `<li class="flex justify-between"><span class="text-warm-700">${esc(s.name)}</span><span class="font-medium text-warm-900 tabular-nums">${round(s.fiber, 1)}g</span></li>`).join('')}
+              </ul>
+            </div>
+          </div>
+
+          <!-- Protein Distribution by Meal -->
+          <div class="bg-white rounded-2xl p-5 border border-warm-200">
+            <h3 class="text-sm font-semibold text-warm-800 mb-3">Protein Distribution by Meal</h3>
+            <div class="space-y-2.5">
+              ${MEAL_TYPES.map(mt => {
+                const pct = Math.round((mealProtein[mt] / totalMealP) * 100);
+                return `
+                  <div>
+                    <div class="flex justify-between text-xs mb-1">
+                      <span class="text-warm-700 font-medium">${MEAL_LABELS[mt]}</span>
+                      <span class="text-warm-500 tabular-nums">${pct}% (${round(mealProtein[mt] / an, 1)}g/day avg)</span>
+                    </div>
+                    <div class="w-full h-2 bg-warm-100 rounded-full overflow-hidden">
+                      <div class="h-full bg-sage-500 rounded-full" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Micronutrient Summary -->
+          <div class="bg-white rounded-2xl p-5 border border-warm-200">
+            <h3 class="text-sm font-semibold text-warm-800 mb-3">Micronutrients (missing data treated as unknown)</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+              ${microSummary.map(m => `
+                <div class="flex items-center justify-between text-xs py-1 border-b border-warm-100 last:border-0">
+                  <span class="text-warm-700 font-medium">${m.label}</span>
+                  ${m.avg === null
+                    ? `<span class="text-warm-400">unknown</span>`
+                    : `<span class="tabular-nums ${m.type === 'upper' ? (m.pct > 100 ? 'text-warm-900 font-semibold' : 'text-warm-600') : (m.pct < 70 ? 'text-warm-700' : 'text-sage-700')}">${m.avg} / ${m.dri} ${m.unit} (${m.pct}%)</span>`
+                  }
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // 11. VIEW: SETTINGS
+  // =========================================================================
+  function renderSettings() {
+    const p = state.profile;
+    const t = computeTargets(p);
+    const weightLbs = round(p.weightKg * 2.20462, 1);
+    const cloudOn = window.__isCloudConnected && window.__isCloudConnected();
+    return `
+      <div class="space-y-5">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-semibold text-warm-900 tracking-tight">Settings</h1>
+            <p class="text-xs text-warm-500">Your data saves automatically across refreshes.</p>
+          </div>
+          <span class="shrink-0 text-[11px] font-medium px-2.5 py-1 rounded-full ${cloudOn ? 'bg-sage-100 text-sage-800' : 'bg-warm-200 text-warm-700'}">
+            ${cloudOn ? '● Cloud synced' : 'Local mode'}
+          </span>
+        </div>
+
+        <form id="settings-form" class="bg-white rounded-2xl p-5 border border-warm-200 space-y-4">
+          <h2 class="text-sm font-semibold text-warm-800">Profile</h2>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+            <label class="block text-xs text-warm-600">Age
+              <input name="age" type="number" value="${p.age}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+            <label class="block text-xs text-warm-600">Sex
+              <select name="sex" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900 bg-white">
+                <option value="F" ${p.sex === 'F' ? 'selected' : ''}>Female</option>
+                <option value="M" ${p.sex === 'M' ? 'selected' : ''}>Male</option>
+              </select>
+            </label>
+            <label class="block text-xs text-warm-600">Weight (lbs)
+              <input name="weightLbs" type="number" step="0.1" value="${weightLbs}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+            <label class="block text-xs text-warm-600">Height (cm)
+              <input name="heightCm" type="number" step="0.1" value="${p.heightCm}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+            <label class="block text-xs text-warm-600">Activity
+              <select name="activityLevel" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900 bg-white">
+                ${ACTIVITY_OPTIONS.map(a => `<option value="${a.value}" ${p.activityLevel === a.value ? 'selected' : ''}>${a.label}</option>`).join('')}
+              </select>
+            </label>
+            <label class="block text-xs text-warm-600">Timezone
+              <input name="timezone" type="text" value="${esc(p.timezone)}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+          </div>
+
+          <hr class="border-warm-100" />
+          <h2 class="text-sm font-semibold text-warm-800">Daily Target Overrides (optional)</h2>
+          <p class="text-xs text-warm-500">Leave blank to use your calculated targets (<span class="font-medium text-warm-700">${t.protein}g protein · ${t.fiber}g fiber · ${t.calLow}–${t.calHigh} kcal</span>).</p>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+            <label class="block text-xs text-warm-600">Protein (g)
+              <input name="proteinOverrideG" type="number" min="1" placeholder="${t.protein}" value="${p.proteinOverrideG > 0 ? p.proteinOverrideG : ''}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+            <label class="block text-xs text-warm-600">Fiber (g)
+              <input name="fiberOverrideG" type="number" min="1" placeholder="${t.fiber}" value="${p.fiberOverrideG > 0 ? p.fiberOverrideG : ''}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+            <label class="block text-xs text-warm-600">Cal Low
+              <input name="calLowOverride" type="number" min="1" placeholder="${t.calLow}" value="${p.calLowOverride > 0 ? p.calLowOverride : ''}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+            <label class="block text-xs text-warm-600">Cal High
+              <input name="calHighOverride" type="number" min="1" placeholder="${t.calHigh}" value="${p.calHighOverride > 0 ? p.calHighOverride : ''}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+            </label>
+          </div>
+
+          <hr class="border-warm-100" />
+          <h2 class="text-sm font-semibold text-warm-800">Gemini API — Smart Parsing (free tier, optional)</h2>
+          <p class="text-xs text-warm-500">Get a free key at <span class="font-medium text-warm-700">aistudio.google.com</span>. Uses <span class="font-medium text-warm-700">gemini-3-flash-preview</span> for natural-language parsing, portion assumptions, and up to 2 follow-up questions. Never invents nutrient values. Stored only in your browser's localStorage.</p>
+          <input name="geminiApiKey" type="password" placeholder="Paste your free Gemini API key (AIza...)" value="${esc(p.geminiApiKey || '')}" class="w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+
+          <hr class="border-warm-100" />
+          <h2 class="text-sm font-semibold text-warm-800">USDA FoodData Central API (optional)</h2>
+          <p class="text-xs text-warm-500">Get a free key at <span class="font-medium text-warm-700">api.data.gov/signup</span>. Stored only in your browser's localStorage and used for live searches (falls back to the built-in list when blank or offline).</p>
+          <input name="usdaApiKey" type="password" placeholder="Paste your free USDA API key" value="${esc(p.usdaApiKey || '')}" class="w-full px-3 py-2 rounded-xl border border-warm-200 text-sm text-warm-900" />
+
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-sm font-medium">Save settings</button>
+        </form>
+
+        <div class="bg-white rounded-2xl p-5 border border-warm-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold text-warm-800">Local Data</h3>
+            <p class="text-xs text-warm-500">Clear the pre-loaded sample history or reset all data.</p>
+          </div>
+          <div class="flex gap-2">
+            <button id="btn-clear-sample" class="px-4 py-2 rounded-xl border border-warm-200 text-xs font-medium text-warm-700 hover:bg-warm-50">Clear all entries</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // 12. MODALS (Manual Label Entry & Edit Entry)
+  // =========================================================================
+  function openModal(html) {
+    document.getElementById('modal-content').innerHTML = html;
+    document.getElementById('modal-root').classList.remove('hidden');
+  }
+  function closeModal() {
+    document.getElementById('modal-root').classList.add('hidden');
+  }
+  document.getElementById('modal-root').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-root') closeModal();
+  });
+
+  function openManualModal(targetDate = getTodayStr()) {
+    openModal(`
+      <form id="manual-form" class="p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold text-warm-900">Enter label values</h3>
+          <button type="button" id="m-close" class="text-sm text-warm-500">Close</button>
+        </div>
+        <input name="foodName" required placeholder="Food name" class="w-full px-3 py-2 rounded-xl border border-warm-200 text-sm" />
+        <div class="grid grid-cols-2 gap-3">
+          <select name="mealType" class="px-3 py-2 rounded-xl border border-warm-200 text-sm bg-white">
+            ${MEAL_TYPES.map(mt => `<option value="${mt}">${MEAL_LABELS[mt]}</option>`).join('')}
+          </select>
+          <input name="grams" type="number" step="0.1" value="100" placeholder="Grams" class="px-3 py-2 rounded-xl border border-warm-200 text-sm" />
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <label class="text-xs text-warm-600">Calories <input name="calories" type="number" required value="0" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-warm-200 text-sm" /></label>
+          <label class="text-xs text-warm-600">Protein (g) <input name="protein" type="number" step="0.1" required value="0" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-warm-200 text-sm" /></label>
+          <label class="text-xs text-warm-600">Fiber (g) <input name="fiber" type="number" step="0.1" required value="0" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-warm-200 text-sm" /></label>
+          <label class="text-xs text-warm-600">Carbs (g) <input name="carbs" type="number" step="0.1" value="0" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-warm-200 text-sm" /></label>
+          <label class="text-xs text-warm-600">Fat (g) <input name="fat" type="number" step="0.1" value="0" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-warm-200 text-sm" /></label>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-sage-600 text-white text-sm font-medium">Save entry</button>
+      </form>
+    `);
+    document.getElementById('m-close').onclick = closeModal;
+    document.getElementById('manual-form').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      state.entries.push({
+        id: uid(),
+        loggedDate: targetDate,
+        loggedAt: new Date().toISOString(),
+        mealType: fd.get('mealType'),
+        originalText: 'Manual label entry',
+        sourceType: 'label',
+        foodId: null,
+        foodName: fd.get('foodName'),
+        dataType: 'Label',
+        displayQty: 1,
+        displayUnit: 'serving',
+        grams: Number(fd.get('grams')) || 100,
+        calories: Number(fd.get('calories')) || 0,
+        protein: Number(fd.get('protein')) || 0,
+        fiber: Number(fd.get('fiber')) || 0,
+        carbs: Number(fd.get('carbs')) || 0,
+        fat: Number(fd.get('fat')) || 0,
+        micros: MICRONUTRIENT_META.reduce((acc, m) => ({ ...acc, [m.key]: null }), {}),
+        assumptions: ['Entered manually from nutrition label.'],
+        confidence: 'high',
+        isEstimate: false,
+      });
+      saveState();
+      closeModal();
+      showToast('Saved label entry');
+      render();
+    };
+  }
+
+  function openEditModal(entryId) {
+    const e = state.entries.find(x => x.id === entryId);
+    if (!e) return;
+    openModal(`
+      <form id="edit-form" class="p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold text-warm-900">Edit entry</h3>
+          <button type="button" id="e-close" class="text-sm text-warm-500">Close</button>
+        </div>
+        <p class="text-sm font-medium text-warm-800">${esc(e.foodName)}</p>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="text-xs text-warm-600">Meal
+            <select name="mealType" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm bg-white">
+              ${MEAL_TYPES.map(mt => `<option value="${mt}" ${e.mealType === mt ? 'selected' : ''}>${MEAL_LABELS[mt]}</option>`).join('')}
+            </select>
+          </label>
+          <label class="text-xs text-warm-600">Grams
+            <input name="grams" type="number" step="0.1" value="${e.grams}" class="mt-1 w-full px-3 py-2 rounded-xl border border-warm-200 text-sm" />
+          </label>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-sage-600 text-white text-sm font-medium">Update entry</button>
+      </form>
+    `);
+    document.getElementById('e-close').onclick = closeModal;
+    document.getElementById('edit-form').onsubmit = (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const newGrams = Number(fd.get('grams')) || e.grams;
+      const ratio = e.grams > 0 ? newGrams / e.grams : 1;
+      e.mealType = fd.get('mealType');
+      e.grams = round(newGrams, 1);
+      const food = FOOD_DB.find(f => f.id === e.foodId);
+      if (food) {
+        Object.assign(e, scaleFood(food, e.grams));
+      } else {
+        e.calories = round(e.calories * ratio, 0);
+        e.protein = round(e.protein * ratio, 1);
+        e.fiber = round(e.fiber * ratio, 1);
+        e.carbs = round(e.carbs * ratio, 1);
+        e.fat = round(e.fat * ratio, 1);
+      }
+      saveState();
+      closeModal();
+      showToast('Updated entry');
+      render();
+    };
+  }
+
+  // =========================================================================
+  // 13. EVENT BINDINGS
+  // =========================================================================
+  function bindRouteEvents() {
+    // Today
+    const nlForm = document.getElementById('nl-form');
+    if (nlForm) {
+      nlForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const val = document.getElementById('nl-input').value.trim();
+        if (!val) return;
+        state.logInput = val;
+        const btn = nlForm.querySelector('button[type="submit"]');
+        if (btn && (state.profile.geminiApiKey || state.profile.usdaApiKey)) {
+          btn.disabled = true;
+          btn.textContent = state.profile.geminiApiKey ? 'Parsing with Gemini…' : 'Searching USDA…';
+        }
+        state.pendingReview = await parseNaturalInputWithUsda(val);
+        render();
+      };
+    }
+    const togMicros = document.getElementById('toggle-micros');
+    if (togMicros) togMicros.onclick = () => { state.collapsedMicros = !state.collapsedMicros; render(); };
+
+    const togPartial = document.getElementById('toggle-partial-today');
+    if (togPartial) {
+      togPartial.onchange = () => {
+        const today = getTodayStr();
+        state.dayMeta[today] = { ...(state.dayMeta[today] || {}), isPartial: togPartial.checked };
+        saveState();
+      };
+    }
+
+    const btnManual = document.getElementById('btn-manual-label');
+    if (btnManual) btnManual.onclick = () => openManualModal(getTodayStr());
+
+    const btnSame = document.getElementById('btn-same-bfast');
+    if (btnSame) {
+      btnSame.onclick = () => {
+        const today = getTodayStr();
+        const yday = shiftDate(today, -1);
+        const items = state.entries.filter(e => e.loggedDate === yday && e.mealType === 'breakfast');
+        for (const it of items) {
+          state.entries.push({ ...it, id: uid(), loggedDate: today, loggedAt: new Date().toISOString(), sourceType: 'relog' });
+        }
+        saveState();
+        showToast(`Logged ${items.length} breakfast item${items.length === 1 ? '' : 's'}`);
+        render();
+      };
+    }
+
+    document.querySelectorAll('.btn-relog-saved').forEach(btn => {
+      btn.onclick = () => {
+        const sm = state.savedMeals.find(x => x.id === btn.dataset.savedId);
+        if (!sm) return;
+        const today = getTodayStr();
+        for (const it of sm.items) {
+          state.entries.push({ ...it, id: uid(), loggedDate: today, loggedAt: new Date().toISOString(), sourceType: 'saved_meal' });
+        }
+        saveState();
+        showToast(`Logged "${sm.name}"`);
+        render();
+      };
+    });
+
+    document.querySelectorAll('.btn-relog-recent').forEach(btn => {
+      btn.onclick = () => {
+        const rf = state.entries.find(x => x.id === btn.dataset.recentId);
+        if (!rf) return;
+        state.entries.push({ ...rf, id: uid(), loggedDate: getTodayStr(), loggedAt: new Date().toISOString(), sourceType: 'relog' });
+        saveState();
+        showToast(`Added ${rf.foodName.split(',')[0]}`);
+        render();
+      };
+    });
+
+    document.querySelectorAll('.btn-save-meal').forEach(btn => {
+      btn.onclick = () => {
+        const mt = btn.dataset.saveMeal;
+        const today = getTodayStr();
+        const items = state.entries.filter(e => e.loggedDate === today && e.mealType === mt);
+        if (!items.length) return;
+        const name = `${MEAL_LABELS[mt]} (${formatDatePretty(today)})`;
+        state.savedMeals.push({ id: uid(), name, mealType: mt, items: items.map(({ id, loggedDate, loggedAt, ...rest }) => rest) });
+        saveState();
+        showToast(`Saved template: ${name}`);
+        render();
+      };
+    });
+
+    // Review Card
+    if (state.pendingReview) {
+      const mealSel = document.getElementById('review-meal-type');
+      if (mealSel) mealSel.onchange = () => { state.pendingReview.mealType = mealSel.value; };
+
+      document.querySelectorAll('.btn-fu-opt').forEach(btn => {
+        btn.onclick = () => {
+          const fu = state.pendingReview.followUps.find(x => x.id === btn.dataset.fuId);
+          if (!fu) return;
+          fu.options[Number(btn.dataset.fuIdx)].action();
+          state.pendingReview.answered[fu.id] = true;
+          render();
+        };
+      });
+      document.querySelectorAll('.btn-fu-skip').forEach(btn => {
+        btn.onclick = () => {
+          state.pendingReview.answered[btn.dataset.fuSkip] = true;
+          render();
+        };
+      });
+      document.querySelectorAll('.rev-qty').forEach(inp => {
+        inp.onchange = () => {
+          const idx = Number(inp.dataset.revIdx);
+          const qty = Math.max(0.1, Number(inp.value) || 1);
+          updateItemQty(state.pendingReview.items[idx], qty);
+          render();
+        };
+      });
+      document.querySelectorAll('.rev-swap').forEach(sel => {
+        sel.onchange = () => {
+          if (!sel.value) return;
+          const idx = Number(sel.dataset.swapIdx);
+          const item = state.pendingReview.items[idx];
+          if (sel.value.startsWith('usda:')) {
+            const fdcId = Number(sel.value.slice(5));
+            const opt = (item.usdaOptions || []).find(o => o.fdcId === fdcId);
+            if (!opt) return;
+            item.foodId = null;
+            item.usdaFdcId = opt.fdcId;
+            item.foodName = opt.name;
+            item.dataType = opt.dataType || 'USDA';
+            item.per100 = opt.per100;
+            const f = item.grams / 100;
+            item.calories = round(opt.per100.calories * f, 0);
+            item.protein = round(opt.per100.protein * f, 1);
+            item.fiber = round(opt.per100.fiber * f, 1);
+            item.carbs = round(opt.per100.carbs * f, 1);
+            item.fat = round(opt.per100.fat * f, 1);
+            item.micros = {};
+            for (const m of MICRONUTRIENT_META) {
+              const v = opt.per100.micros[m.key];
+              item.micros[m.key] = v === null || v === undefined ? null : round(v * f, 1);
+            }
+            item.assumptions = [`Swapped to USDA ${opt.dataType} match (#${opt.fdcId}).`];
+            item.isEstimate = false;
+            item.confidence = 'high';
+            render();
+            return;
+          }
+          const food = FOOD_DB.find(f => f.id === sel.value);
+          if (!food) return;
+          item.foodId = food.id;
+          item.usdaFdcId = null;
+          item.foodName = food.name;
+          item.dataType = food.dataType;
+          item.displayUnit = food.defaultUnit;
+          item.grams = round(item.displayQty * (food.units[food.defaultUnit] || 100), 1);
+          Object.assign(item, scaleFood(food, item.grams));
+          item.isEstimate = false;
+          item.confidence = 'high';
+          render();
+        };
+      });
+      document.querySelectorAll('.rev-remove').forEach(btn => {
+        btn.onclick = () => {
+          state.pendingReview.items.splice(Number(btn.dataset.removeIdx), 1);
+          if (state.pendingReview.items.length === 0) state.pendingReview = null;
+          render();
+        };
+      });
+      const cancelBtn = document.getElementById('btn-cancel-review');
+      if (cancelBtn) cancelBtn.onclick = () => { state.pendingReview = null; render(); };
+      const saveBtn = document.getElementById('btn-save-review');
+      if (saveBtn) saveBtn.onclick = () => {
+        const rev = state.pendingReview;
+        const today = getTodayStr();
+        for (const it of rev.items) {
+          state.entries.push({
+            id: uid(),
+            loggedDate: today,
+            loggedAt: new Date().toISOString(),
+            mealType: rev.mealType,
+            originalText: rev.originalText,
+            sourceType: it.isEstimate ? 'estimate' : 'reference',
+            foodId: it.foodId,
+            foodName: it.foodName,
+            dataType: it.dataType,
+            displayQty: it.displayQty,
+            displayUnit: it.displayUnit,
+            grams: it.grams,
+            calories: it.calories,
+            protein: it.protein,
+            fiber: it.fiber,
+            carbs: it.carbs,
+            fat: it.fat,
+            micros: it.micros,
+            assumptions: it.assumptions,
+            confidence: it.confidence,
+            isEstimate: it.isEstimate,
+          });
+        }
+        state.pendingReview = null;
+        state.logInput = '';
+        saveState();
+        showToast('Saved to Today');
+        render();
+      };
+    }
+
+    // Common Edit / Delete
+    document.querySelectorAll('.btn-edit-entry').forEach(btn => {
+      btn.onclick = () => openEditModal(btn.dataset.editId);
+    });
+    document.querySelectorAll('.btn-del-entry').forEach(btn => {
+      btn.onclick = () => {
+        state.entries = state.entries.filter(e => e.id !== btn.dataset.delId);
+        saveState();
+        showToast('Entry deleted');
+        render();
+      };
+    });
+
+    // History
+    document.querySelectorAll('.btn-cal-date').forEach(btn => {
+      btn.onclick = () => { state.selectedHistoryDate = btn.dataset.calDate; state.historySearch = ''; render(); };
+    });
+    const cp = document.getElementById('cal-prev');
+    if (cp) cp.onclick = () => {
+      const [y, m] = state.historyMonth.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 2, 1));
+      state.historyMonth = dt.toISOString().slice(0, 7);
+      render();
+    };
+    const cn = document.getElementById('cal-next');
+    if (cn) cn.onclick = () => {
+      const [y, m] = state.historyMonth.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m, 1));
+      state.historyMonth = dt.toISOString().slice(0, 7);
+      render();
+    };
+    const hs = document.getElementById('history-search');
+    if (hs) hs.oninput = () => { state.historySearch = hs.value; render(); };
+
+    const hp = document.getElementById('hist-partial');
+    if (hp) hp.onchange = () => {
+      state.dayMeta[state.selectedHistoryDate] = { isPartial: hp.checked };
+      saveState();
+      render();
+    };
+    const bap = document.getElementById('btn-add-past');
+    if (bap) bap.onclick = () => openManualModal(state.selectedHistoryDate);
+
+    const exJson = document.getElementById('btn-export-json');
+    if (exJson) exJson.onclick = () => downloadFile('nourish-backup.json', JSON.stringify({ profile: state.profile, entries: state.entries, savedMeals: state.savedMeals, dayMeta: state.dayMeta }, null, 2), 'application/json');
+
+    const exCsv = document.getElementById('btn-export-csv');
+    if (exCsv) exCsv.onclick = () => {
+      const header = 'date,meal,food,grams,calories,protein_g,fiber_g,carbs_g,fat_g\n';
+      const rows = state.entries.map(e => `${e.loggedDate},${e.mealType},"${String(e.foodName).replace(/"/g, '""')}",${e.grams},${e.calories},${e.protein},${e.fiber},${e.carbs},${e.fat}`).join('\n');
+      downloadFile('nourish-log.csv', header + rows, 'text/csv');
+    };
+
+    const impJson = document.getElementById('input-import-json');
+    if (impJson) impJson.onchange = (ev) => {
+      const file = ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          if (!Array.isArray(data.entries)) throw new Error('Invalid format');
+          state.entries = data.entries;
+          if (data.profile) state.profile = { ...DEFAULT_PROFILE, ...data.profile };
+          if (Array.isArray(data.savedMeals)) state.savedMeals = data.savedMeals;
+          if (data.dayMeta) state.dayMeta = data.dayMeta;
+          saveState();
+          showToast('Backup restored');
+          render();
+        } catch {
+          showToast('Invalid JSON backup file');
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    // Trends
+    document.querySelectorAll('.btn-trend-days').forEach(btn => {
+      btn.onclick = () => { state.trendDays = Number(btn.dataset.trendDays); render(); };
+    });
+
+    // Settings
+    const sForm = document.getElementById('settings-form');
+    if (sForm) {
+      sForm.onsubmit = (e) => {
+        e.preventDefault();
+        const fd = new FormData(sForm);
+        const act = ACTIVITY_OPTIONS.find(a => a.value === fd.get('activityLevel')) || ACTIVITY_OPTIONS[1];
+        state.profile = {
+          ...state.profile,
+          age: Number(fd.get('age')) || 28,
+          sex: fd.get('sex') || 'F',
+          heightCm: Number(fd.get('heightCm')) || 175.26,
+          weightKg: round((Number(fd.get('weightLbs')) || 190) / 2.20462, 2),
+          activityLevel: act.value,
+          activityFactor: act.factor,
+          timezone: String(fd.get('timezone') || 'America/Los_Angeles'),
+          usdaApiKey: String(fd.get('usdaApiKey') || '').trim(),
+          geminiApiKey: String(fd.get('geminiApiKey') || '').trim(),
+          proteinOverrideG: fd.get('proteinOverrideG') && Number(fd.get('proteinOverrideG')) > 0 ? Number(fd.get('proteinOverrideG')) : null,
+          fiberOverrideG: fd.get('fiberOverrideG') && Number(fd.get('fiberOverrideG')) > 0 ? Number(fd.get('fiberOverrideG')) : null,
+          calLowOverride: fd.get('calLowOverride') && Number(fd.get('calLowOverride')) > 0 ? Number(fd.get('calLowOverride')) : null,
+          calHighOverride: fd.get('calHighOverride') && Number(fd.get('calHighOverride')) > 0 ? Number(fd.get('calHighOverride')) : null,
+        };
+        saveState();
+        showToast('Settings saved');
+        render();
+      };
+    }
+
+    const clrBtn = document.getElementById('btn-clear-sample');
+    if (clrBtn) clrBtn.onclick = () => {
+      state.entries = [];
+      state.dayMeta = {};
+      localStorage.setItem(STORAGE_KEYS.SEEDED, 'true');
+      saveState();
+      showToast('All entries cleared');
+      render();
+    };
+  }
+
+  function downloadFile(name, content, type) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // Boot
+  window.__onCloudReady = async () => {
+    const data = await window.__cloudLoad();
+    if (data) {
+      if (data.profile) state.profile = { ...DEFAULT_PROFILE, ...data.profile };
+      if (data.entriesJson) {
+        try { state.entries = JSON.parse(data.entriesJson); } catch {}
+      }
+      if (data.savedMealsJson) {
+        try { state.savedMeals = JSON.parse(data.savedMealsJson); } catch {}
+      }
+      if (data.dayMetaJson) {
+        try { state.dayMeta = JSON.parse(data.dayMetaJson); } catch {}
+      }
+      render();
+    } else if (state.entries.length > 0) {
+      // Seed cloud with any existing local entries
+      saveState();
+    }
+  };
+  seedSampleDataIfNeeded();
+  render();
+})();
+</script>
+</body>
+</html>
