@@ -3,6 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#496653" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Nourish" />
+  <link id="pwa-manifest" rel="manifest" />
+  <link id="apple-touch-icon" rel="apple-touch-icon" />
   <title>Nourish — Personal Nutrition Tracker</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -55,6 +62,32 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
+  <script>
+    (() => {
+      try {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#496653"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="250" font-weight="700">N</text></svg>`;
+        const iconUrl = 'data:image/svg+xml,' + encodeURIComponent(svg);
+        const touchIcon = document.getElementById('apple-touch-icon');
+        if (touchIcon) touchIcon.href = iconUrl;
+
+        const manifest = {
+          name: 'Nourish — Personal Nutrition Tracker',
+          short_name: 'Nourish',
+          start_url: './',
+          scope: './',
+          display: 'standalone',
+          background_color: '#f5f4f1',
+          theme_color: '#496653',
+          icons: [
+            { src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }
+          ]
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+        const manifestLink = document.getElementById('pwa-manifest');
+        if (manifestLink) manifestLink.href = URL.createObjectURL(blob);
+      } catch {}
+    })();
+  </script>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
 
@@ -1000,7 +1033,7 @@ Include at most 2 followUps. If everything is clear, return "followUps": [].`;
     { id: 'today', label: 'Today', icon: '<path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364-.707-.707M6.343 6.343l-.707-.707m12.728 0-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/>' },
     { id: 'history', label: 'History', icon: '<path d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/>' },
     { id: 'trends', label: 'Trends', icon: '<path d="M3 17l6-6 4 4 8-8M14 7h7v7"/>' },
-    { id: 'settings', label: 'Settings', icon: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09c-.74 0-1.25.4-1.51 1Z"/>' },
+    { id: 'settings', label: 'Settings', icon: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06-.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09c-.74 0-1.25.4-1.51 1Z"/>' },
   ];
 
   function renderNav() {
@@ -1455,7 +1488,6 @@ Include at most 2 followUps. If everything is clear, return "followUps": [].`;
       }
     }
 
-    const n = loggedDays.length || 1;
     const fullDays = loggedDays.filter(d => !d.isPartial);
     const avgBase = fullDays.length > 0 ? fullDays : loggedDays;
     const an = avgBase.length || 1;
@@ -1633,10 +1665,10 @@ Include at most 2 followUps. If everything is clear, return "followUps": [].`;
         <div class="flex items-start justify-between gap-3">
           <div>
             <h1 class="text-2xl font-semibold text-warm-900 tracking-tight">Settings</h1>
-            <p class="text-xs text-warm-500">Your data saves automatically across refreshes.</p>
+            <p class="text-xs text-warm-500">All meals, profile metrics, and API keys are stored permanently in this browser's localStorage.</p>
           </div>
           <span class="shrink-0 text-[11px] font-medium px-2.5 py-1 rounded-full ${cloudOn ? 'bg-sage-100 text-sage-800' : 'bg-warm-200 text-warm-700'}">
-            ${cloudOn ? '● Cloud synced' : 'Local mode'}
+            ${cloudOn ? '● Cloud synced' : '● Saved in browser'}
           </span>
         </div>
 
@@ -1701,8 +1733,8 @@ Include at most 2 followUps. If everything is clear, return "followUps": [].`;
 
         <div class="bg-white rounded-2xl p-5 border border-warm-200 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 class="text-sm font-semibold text-warm-800">Local Data</h3>
-            <p class="text-xs text-warm-500">Clear the pre-loaded sample history or reset all data.</p>
+            <h3 class="text-sm font-semibold text-warm-800">Local Storage</h3>
+            <p class="text-xs text-warm-500">Data persists across refreshes in this browser. Use History → Export JSON for backups or moving devices.</p>
           </div>
           <div class="flex gap-2">
             <button id="btn-clear-sample" class="px-4 py-2 rounded-xl border border-warm-200 text-xs font-medium text-warm-700 hover:bg-warm-50">Clear all entries</button>
